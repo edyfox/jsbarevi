@@ -284,6 +284,8 @@ export class ContenteditableAdapter {
    * both in place and the ordinary host-edit path can end visual and collapse them.
    */
   _onHostClipboard(event) {
+    // The event fires before the edit lands, so this is the last moment the document is intact.
+    this._snapshotBeforeHostEdit();
     // Do NOT bail on `defaultPrevented`: Keep cancels the default cut and performs it
     // inside its own model, so the flag says "the host took this", not "nothing happened".
     // Two checks, because that host applies the change after the event returns.
@@ -299,6 +301,19 @@ export class ContenteditableAdapter {
     // A host DELETION can never leave a meaningful selection behind, whatever our mode was.
     const inputType = String((typeof event !== "undefined" && event && event.inputType) || "");
     this.syncFromHost({ fromInput: true, deleted: inputType.startsWith("delete") });
+  }
+
+  /**
+   * Keep the document as it is BEFORE the host edits it.
+   *
+   * A paragraph break is MARKUP, not a character: dropping a "\n" into a `<span>` is a soft
+   * break the host flattens on its next render, which is exactly how undoing a host delete
+   * joined two lines in Google Keep (measured 2026-11-26). Snapshotting here means the undo
+   * finds a state whose TEXT is the target and puts the original markup back —
+   * `_commitBody` restores it verbatim, chips and blocks included.
+   */
+  _snapshotBeforeHostEdit() {
+    this._remember(getFlatText(this.el), this.el.innerHTML);
   }
 
   /**
@@ -584,8 +599,10 @@ export class ContenteditableAdapter {
     if (key == null) {
       // The host owns this key, but if a selection is live and the key can destroy text we
       // cannot rely on being told (see _readbackHostEdit).
-      if ((e.key === "Delete" || e.key === "Backspace")
-        && (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)) this._readbackHostEdit();
+      if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
+        this._snapshotBeforeHostEdit();
+        if (e.key === "Delete" || e.key === "Backspace") this._readbackHostEdit();
+      }
       return;
     }
 
@@ -615,7 +632,11 @@ export class ContenteditableAdapter {
       this.onPrompt?.(r.prompt.kind, r.prompt.initial ?? "");
       return;
     }
-    if (!r.handled) return;                           // insert mode: the host types
+    if (!r.handled) {
+      // Declined, so the host performs it (Ctrl-X in visual is a native cut): same snapshot.
+      if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) this._snapshotBeforeHostEdit();
+      return;                                         // insert mode: the host types
+    }
     this.onKeyConsumed?.(key);
 
     // preventDefault AND stopImmediatePropagation: the host's own keymap must not
