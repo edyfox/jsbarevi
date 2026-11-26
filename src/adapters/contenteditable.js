@@ -691,7 +691,13 @@ export class ContenteditableAdapter {
     // dispatched as synthetic Backspaces and must go one per tick.
     if (!this._slow && globalThis.__jsbareviDestructiveEdits === "keys") this._slow = true;
     const next = this.engine.hostText;
-    const prev = this._lastText;
+    // The document is the base, not our memory of it. A host that reflows its own DOM between
+    // our edits — Google Keep drops a paragraph it has emptied, and fires nothing — leaves the
+    // cached text stale, and diffing against a stale base lands the change at the wrong
+    // offset: undoing a host delete put the restored line INSIDE the following line, joining
+    // them (measured 2026-11-26, and reproducible only once the fixture reflows too).
+    const prev = getFlatText(this.el);
+    this._lastText = prev;
     if (next === prev) return;
     const html = this.el.innerHTML;
     const restore = this._snaps.find((s) => s.text === next && s.html !== html);

@@ -307,6 +307,55 @@ const SILENT_DELETE_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// The same silent delete, but this host REFLOWS afterwards: it drops the paragraph it has
+// emptied. Google Keep does exactly this on its next render, and it is the difference that
+// made the undo join two lines — the adapter's cached base text went stale, so the diff was
+// computed against a document that no longer existed and the restored line landed INSIDE the
+// next one (measured 2026-11-26; the non-reflowing fixture above never caught it).
+const SILENT_REFLOW_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}
+#editor p{margin:0}</style>
+<div id="editor" contenteditable="true"><p dir="ltr"><span data-ri="0">alpha</span></p><p dir="ltr"><span data-ri="0">beta gamma</span></p><p dir="ltr"><span data-ri="0">delta</span></p></div>
+<script type="module">
+  const editor = document.getElementById("editor");
+  const { getFlatText } = await import("/src/adapters/contenteditable-dom.js");
+  const { attach } = await import("/src/entry.js");
+  window.flat = () => getFlatText(editor);
+  window.hostLog = { deletes: 0, reflows: 0, inputs: 0, leaveRange: false };
+  editor.addEventListener("input", () => { window.hostLog.inputs++; });
+  editor.addEventListener("keydown", (e) => {
+    if (e.key !== "Delete") return;
+    const sel = getSelection();
+    if (sel.isCollapsed || !sel.rangeCount) return;
+    e.preventDefault();
+    const range = sel.getRangeAt(0);
+    const p = range.startContainer.parentElement.parentElement;
+    const at = range.startOffset;
+    range.deleteContents();
+    p.querySelector("span").innerHTML = "<br>";
+    window.hostLog.deletes++;
+    if (window.hostLog.leaveRange) { sel.collapse(p.querySelector("span"), 0); return; }
+    sel.collapse(p.querySelector("span"), 0);
+    // …its next render drops the emptied paragraph and moves the caret up with it
+    setTimeout(() => {
+      if ((p.innerText || "").trim() === "" && editor.children.length > 1) { p.remove(); window.hostLog.reflows++; }
+      const s = getSelection(); const r = document.createRange();
+      r.selectNodeContents(editor.children[0]); r.collapse(true);
+      s.removeAllRanges(); s.addRange(r);
+    }, 120);
+  }, true);
+  window.handle = attach(editor, { editorUrl: "" });
+  window.selectAlpha = () => {
+    const span = editor.querySelector("p span");
+    const r = document.createRange();
+    r.setStart(span.firstChild, 0); r.setEnd(span.firstChild, span.firstChild.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    document.dispatchEvent(new Event("selectionchange"));
+  };
+  window.ready = true;
+</script>`;
+
 // A host that hands us the same node twice and later flips contenteditable off (Keep does
 // both on every re-render). One adapter per field, and a field that stops being editable
 // must not keep projecting ranges into it.
@@ -326,7 +375,7 @@ const REATTACH_HOST = `<!doctype html>
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/reattach"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/reattach"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -335,6 +384,7 @@ function serve() {
         : url === "/keysonly" ? KEYS_ONLY_HOST
         : url === "/note" ? NOTE_HOST
         : url === "/silent" ? SILENT_DELETE_HOST
+        : url === "/silent-reflow" ? SILENT_REFLOW_HOST
         : url === "/reattach" ? REATTACH_HOST : PAGE);
       return;
     }
@@ -787,6 +837,35 @@ async function main() {
       check("...and the cursor is where the change began, not at the end of the restored text",
         await evaluate(silentPage, "window.handle.engine.cursor"), 0);
       try { silentPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- the same silent delete, on a host that also REFLOWS --------------
+    // The emptied paragraph goes away on the host's next render, which is what made the
+    // relaxed "cache == document" assumption produce a joined line.
+    {
+      const reflowPage = await openPage(chromePort, `http://127.0.0.1:${port}/silent-reflow`);
+      await waitFor(reflowPage, "!!window.ready", 10000);
+      await evaluate(reflowPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(reflowPage, "window.selectAlpha()");
+      await sleep(120);
+      await sendKey(reflowPage, "Delete");
+      await sleep(400);
+      check("a reflowing host really did drop the emptied paragraph",
+        await evaluate(reflowPage, "window.hostLog.reflows"), 1);
+      check("...and the buffer follows it",
+        await evaluate(reflowPage, "window.flat()"), "beta gamma\ndelta");
+      await typeKeys(reflowPage, "<Escape>");
+      await sleep(120);
+      await typeKeys(reflowPage, "u");
+      await sleep(300);
+      check("...so the undo must diff against the DOCUMENT, not a stale cache",
+        await evaluate(reflowPage, "window.flat()"), "alpha\nbeta gamma\ndelta");
+      check("...the restored line is its own block",
+        await evaluate(reflowPage, `document.getElementById("editor").children.length`), 3);
+      check("...and the cursor lands where the change began",
+        await evaluate(reflowPage, "window.handle.engine.cursor"), 0);
+      try { reflowPage.close(); } catch { /* ignore */ }
     }
 
     // ---- the same host, but it leaves the range where it was --------------

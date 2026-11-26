@@ -506,6 +506,14 @@ both measured on 2026-11-26:
   host performed the edit. `recordHostEdit` therefore records the first offset the two texts
   disagree on, not the previous cursor.
 
+**The document is the base, not our memory of it.** A host can reflow its own DOM between
+our edits and say nothing — Google Keep drops a paragraph it has emptied, on its next render.
+The adapter's cached text then describes a document that no longer exists, and a diff against
+it lands the change at the wrong offset: undoing a host delete put the restored line **inside
+the following line**, joining two lines (measured 2026-11-26, and only reproducible once the
+fixture reflowed too). `_commitBody` therefore reads the host's current text as its base; the
+cache is an optimization, never an authority.
+
 Finally, an engine edit's own `input` event is not a host edit: `execCommand` fires it
 synchronously, and letting it through adopted the caret the editing pipeline left behind —
 which put the cursor at the end of a restored line. The write path re-reads the document and
