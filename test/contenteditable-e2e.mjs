@@ -274,9 +274,11 @@ const NOTE_HOST = `<!doctype html>
 const SILENT_DELETE_HOST = `<!doctype html>
 <meta charset="utf-8">
 <style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}</style>
-<div id="editor" contenteditable="true">alpha<div>beta gamma</div></div>
+<div id="editor" contenteditable="true"><div>alpha</div><div>beta gamma</div><div>delta</div></div>
 <script type="module">
   const editor = document.getElementById("editor");
+  const { getFlatText } = await import("/src/adapters/contenteditable-dom.js");
+  window.flat = () => getFlatText(editor);
   window.hostLog = { deletes: 0, inputs: 0, leaveRange: false };
   editor.addEventListener("input", () => { window.hostLog.inputs++; });
   // Silent by construction: the host applies the edit itself and fires nothing.
@@ -295,8 +297,8 @@ const SILENT_DELETE_HOST = `<!doctype html>
   window.handle = attach(editor, { editorUrl: "" });
   window.selectAlpha = () => {
     const r = document.createRange();
-    r.setStart(editor.firstChild, 0);
-    r.setEnd(editor.firstChild, 5);              // "alpha"
+    r.setStart(editor.firstChild.firstChild, 0);
+    r.setEnd(editor.firstChild.firstChild, 5);   // "alpha"
     const sel = getSelection();
     sel.removeAllRanges();
     sel.addRange(r);
@@ -766,15 +768,24 @@ async function main() {
       check("...our own highlight overlay is gone",
         await evaluate(silentPage, `document.querySelectorAll(".jsbarevi-sel").length`), 0);
       check("...and the buffer adopted the host's text",
-        await evaluate(silentPage, "window.handle.engine.hostText"), "beta gamma");
+        await evaluate(silentPage, "window.handle.engine.hostText"), "\nbeta gamma\ndelta");
       // The gesture is undoable, like every other host edit: a cut that cannot be undone
-      // makes `u` silently skip a step.
+      // makes `u` silently skip a step. The LINE BREAK is the point — undoing into the empty
+      // block a delete leaves behind used to insert the restored text into the block BELOW
+      // (Chromium's editing pipeline normalizes a caret in an empty block), which joined the
+      // two lines and left the cursor at the end of the joined text (reported 2026-11-26).
       await evaluate(silentPage, `document.getElementById("editor").focus()`);
       await typeKeys(silentPage, "<Escape>");
       await typeKeys(silentPage, "u");
-      await sleep(200);
+      await sleep(250);
       check("...and it is ONE undoable step",
-        await evaluate(silentPage, "window.handle.engine.hostText"), "alpha\nbeta gamma");
+        await evaluate(silentPage, "window.handle.engine.hostText"), "alpha\nbeta gamma\ndelta");
+      check("...the restored line is its own block again",
+        await evaluate(silentPage, "window.flat()"), "alpha\nbeta gamma\ndelta");
+      check("...three lines, not two",
+        await evaluate(silentPage, `document.getElementById("editor").children.length`), 3);
+      check("...and the cursor is where the change began, not at the end of the restored text",
+        await evaluate(silentPage, "window.handle.engine.cursor"), 0);
       try { silentPage.close(); } catch { /* ignore */ }
     }
 
@@ -793,7 +804,7 @@ async function main() {
       check("a silent delete that leaves the range alone still ends visual",
         await evaluate(silentPage, "window.handle.engine.visual"), null);
       check("...and the buffer still adopted the host's text",
-        await evaluate(silentPage, "window.handle.engine.hostText"), "beta gamma");
+        await evaluate(silentPage, "window.handle.engine.hostText"), "\nbeta gamma\ndelta");
       try { silentPage.close(); } catch { /* ignore */ }
     }
 

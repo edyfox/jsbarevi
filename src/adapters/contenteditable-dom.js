@@ -445,10 +445,44 @@ export function backspaceViaKey(el, at) {
 }
 
 export function insertTextAt(el, offset, str) {
+  const seeded = seedEmptyBlock(el, offset);
   setCursorAt(el, offset);
   const ok = execCmd("insertText", str);
   if (ok) setCursorAt(el, offset + str.length);
+  else if (seeded) seeded.remove();      // leave the document as we found it
   return ok;
+}
+
+/**
+ * Give an EMPTY block the `<br>` that Chromium's own editing commands expect.
+ *
+ * Measured 2026-11-26, after undoing a host delete in Google Keep: `execCommand("insertText")`
+ * places the text in the FOLLOWING block when the caret sits in an empty one, which silently
+ * joins two lines ("alpha" + "beta gamma" -> "alphabeta gamma"). The caret itself is correct —
+ * it is the editing pipeline that normalizes the position. An empty block with a `<br>` in it
+ * (Chrome's own convention, and what a delete normally leaves behind) inserts correctly, and a
+ * placeholder `<br>` contributes no text, so the flat model does not move.
+ *
+ * Returns the seeded `<br>`, so a refused edit can take it away again.
+ */
+function seedEmptyBlock(el, offset) {
+  const blocks = getBlocks(el);
+  let at = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (i > 0) at++;
+    const block = blocks[i];
+    const len = blockText(block).length;
+    if (offset <= at + len) {
+      if (block === el || block.nodeType !== 1 || len > 0) return null;
+      // Already a line of its own? Nothing to do.
+      if ([...block.childNodes].some((n) => n.nodeName === "BR")) return null;
+      const br = document.createElement("br");
+      block.appendChild(br);
+      return br;
+    }
+    at += len;
+  }
+  return null;
 }
 
 export function insertParagraphAt(el, offset) {

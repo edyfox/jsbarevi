@@ -215,11 +215,10 @@ export class ContenteditableAdapter {
 
   syncFromHost(options = {}) {
     const before = this.engine.hostText;
-    const prevCursor = this.engine.cursor;
     const text = getFlatText(this.el);
     const offset = flatOffsetFromSelection(this.el);
     this.engine.applyHostEdit(fromField(text), offset);
-    const endedVisual = this._afterHostEdit(before, prevCursor, options.fromInput === true);
+    const endedVisual = this._afterHostEdit(before, options.fromInput === true);
     if (this.engine.hostText !== text) this._commit();
     else {
       this._lastText = text;
@@ -252,7 +251,7 @@ export class ContenteditableAdapter {
    * A host edit that changes the text invalidates a visual selection's anchor. Native Cut
    * and Paste are host edits, which is the accepted cost of letting the browser do them.
    */
-  _afterHostEdit(before, prevCursor, fromInput = false) {
+  _afterHostEdit(before, fromInput = false) {
     // `fromInput` matters because a cut can leave our text EXACTLY as it was (the browser
     // removed what we had already accounted for) while the anchor is still live — the text
     // comparison alone let that case through, which is the Keep bug.
@@ -264,7 +263,14 @@ export class ContenteditableAdapter {
     //   2. visual mode ends — the range it was measured from is gone;
     //   3. it ends in the mode the selection was MADE FROM: one begun in insert goes back
     //      to insert, because that is where the next keystroke belongs.
-    this.engine.recordHostEdit(fromField(before), prevCursor);
+    // Vim puts the cursor where the undone change BEGAN, not where the cursor happened to sit
+    // when the host performed it: after a cut that is the first removed character, and after
+    // Keep's <delete> it is the start of the line the text came from (reported 2026-11-26 —
+    // landing at the end of the restored line instead).
+    const after = this.engine.hostText;
+    let began = 0;
+    while (began < before.length && began < after.length && before[began] === after[began]) began++;
+    this.engine.recordHostEdit(fromField(before), began);
     this.engine.mode = this._selectionReturn || Mode.NORMAL;
     this.engine.visual = null;
     return true;
@@ -724,14 +730,23 @@ export class ContenteditableAdapter {
 
     let ok = true;
     this._ignoreSelectionUntil = Date.now() + 60;
-    if (to > from) {
-      // A deletion never half-covers an unbreakable element: `x` on a mention deletes the
-      // whole mention, because that is the only thing the host can do.
-      const range = snapRange(this.el, from, to);
-      ok = deleteRange(this.el, range.from, range.to);
-      if (ok && insert) ok = insertTextAt(this.el, snapInsert(this.el, range.from), insert);
-    } else if (insert) {
-      ok = insertTextAt(this.el, snapInsert(this.el, from), insert);
+    // Our OWN edit. `execCommand` fires `input` synchronously, and letting that echo through
+    // adopts the caret the editing pipeline happened to leave behind — which is how `u` after
+    // a host delete put the cursor at the END of the restored line instead of where the change
+    // began (reported 2026-11-26). The write path re-reads and compares the document below.
+    this._typing = true;
+    try {
+      if (to > from) {
+        // A deletion never half-covers an unbreakable element: `x` on a mention deletes the
+        // whole mention, because that is the only thing the host can do.
+        const range = snapRange(this.el, from, to);
+        ok = deleteRange(this.el, range.from, range.to);
+        if (ok && insert) ok = insertTextAt(this.el, snapInsert(this.el, range.from), insert);
+      } else if (insert) {
+        ok = insertTextAt(this.el, snapInsert(this.el, from), insert);
+      }
+    } finally {
+      this._typing = false;
     }
     if (!ok) {
       // The host refused. Do not rewrite its document to force the point: re-read what is

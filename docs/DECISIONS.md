@@ -493,6 +493,24 @@ host keeps (`Delete` / `Backspace`) while a selection is live triggers a bounded
 (0 ms and 80 ms) — the same shape as the cut handler. It is gated on a **real** text change,
 so a Backspace that deleted nothing cannot end the selection.
 
+**Undoing one of those edits restores a LINE, not just characters.** Two facts decide it,
+both measured on 2026-11-26:
+
+- Chromium's editing pipeline normalizes a collapsed caret that sits in an **empty block**:
+  `execCommand("insertText")` there writes into the FOLLOWING block, silently joining two
+  lines (`alpha` + `beta gamma` → `alphabeta gamma`). The caret is placed correctly and still
+  it happens. Giving the empty block the `<br>` Chrome's own convention expects makes the
+  insert land where it was asked — which is what `insertTextAt` does before it edits. A
+  placeholder `<br>` contributes no text, so the flat model does not move.
+- Undo puts the cursor where the undone change **began**, not where the cursor sat when the
+  host performed the edit. `recordHostEdit` therefore records the first offset the two texts
+  disagree on, not the previous cursor.
+
+Finally, an engine edit's own `input` event is not a host edit: `execCommand` fires it
+synchronously, and letting it through adopted the caret the editing pipeline left behind —
+which put the cursor at the end of a restored line. The write path re-reads the document and
+compares it anyway, so the echo is suppressed for the duration of the write.
+
 ### The classic clipboard keys
 
 `Shift+Delete` (cut), `Ctrl+Insert` (copy) and `Shift+Insert` (paste) are the older set, and
