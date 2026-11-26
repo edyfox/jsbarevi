@@ -267,6 +267,44 @@ const NOTE_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// A host that deletes a selection in its OWN model and says nothing: no `beforeinput`, no
+// `input`, then it leaves the native range where the edit moved it. Google Keep's shape,
+// measured 2026-11-26 — `<delete>` over a selection is the case that reported the stale
+// highlight, and `x`/`s` never hit it because they delete through the engine.
+const SILENT_DELETE_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}</style>
+<div id="editor" contenteditable="true">alpha<div>beta gamma</div></div>
+<script type="module">
+  const editor = document.getElementById("editor");
+  window.hostLog = { deletes: 0, inputs: 0, leaveRange: false };
+  editor.addEventListener("input", () => { window.hostLog.inputs++; });
+  // Silent by construction: the host applies the edit itself and fires nothing.
+  editor.addEventListener("keydown", (e) => {
+    if (e.key !== "Delete") return;
+    const sel = getSelection();
+    if (sel.isCollapsed || !sel.rangeCount) return;
+    e.preventDefault();
+    const range = sel.getRangeAt(0);
+    const anchor = range.startContainer, at = range.startOffset;
+    range.deleteContents();
+    window.hostLog.deletes++;
+    if (!window.hostLog.leaveRange) sel.collapse(anchor, Math.min(at, anchor.textContent ? anchor.textContent.length : 0));
+  }, true);
+  const { attach } = await import("/src/entry.js");
+  window.handle = attach(editor, { editorUrl: "" });
+  window.selectAlpha = () => {
+    const r = document.createRange();
+    r.setStart(editor.firstChild, 0);
+    r.setEnd(editor.firstChild, 5);              // "alpha"
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event("selectionchange"));
+  };
+  window.ready = true;
+</script>`;
+
 // A host that hands us the same node twice and later flips contenteditable off (Keep does
 // both on every re-render). One adapter per field, and a field that stops being editable
 // must not keep projecting ranges into it.
@@ -286,14 +324,16 @@ const REATTACH_HOST = `<!doctype html>
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/reattach"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/reattach"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
         : url === "/padded" ? PADDED_HOST
         : url === "/sealed" ? SEALED_HOST
         : url === "/keysonly" ? KEYS_ONLY_HOST
-        : url === "/note" ? NOTE_HOST : url === "/reattach" ? REATTACH_HOST : PAGE);
+        : url === "/note" ? NOTE_HOST
+        : url === "/silent" ? SILENT_DELETE_HOST
+        : url === "/reattach" ? REATTACH_HOST : PAGE);
       return;
     }
     const file = path.join(ROOT, url);
@@ -699,6 +739,62 @@ async function main() {
       check("...and the buffer adopted what the host did",
         await evaluate(notePage, "window.handle.engine.hostText"), "\nbeta gamma");
       try { notePage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- a host that DELETES silently: <delete> over a selection ----------
+    // Reported in Google Keep 2026-11-26: drag-select, press <delete>, the text goes and
+    // the highlight stays — over the text that slid up. Keep applies the edit in its own
+    // model and fires NEITHER beforeinput NOR input (measured live; `x` and `s` were fine
+    // because they delete through the engine), so the collapsed caret is the only signal.
+    // Reading that collapse as "my range was stolen" is what re-projected the stale anchor.
+    {
+      const silentPage = await openPage(chromePort, `http://127.0.0.1:${port}/silent`);
+      await waitFor(silentPage, "!!window.ready", 10000);
+      await evaluate(silentPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(silentPage, "window.selectAlpha()");
+      await sleep(120);
+      check("drag-selecting in insert mode becomes visual",
+        await evaluate(silentPage, "!!window.handle.engine.visual"), true);
+      await sendKey(silentPage, "Delete");
+      await sleep(250);
+      check("the host really did delete, and fired no input",
+        await evaluate(silentPage, "JSON.parse(JSON.stringify(window.hostLog))"), { deletes: 1, inputs: 0, leaveRange: false });
+      check("...a silent host delete ends visual mode", await evaluate(silentPage, `window.handle.engine.visual`), null);
+      check("...the browser selection is COLLAPSED, so nothing stays painted over the text below",
+        await evaluate(silentPage, "getSelection().isCollapsed"), true);
+      check("...our own highlight overlay is gone",
+        await evaluate(silentPage, `document.querySelectorAll(".jsbarevi-sel").length`), 0);
+      check("...and the buffer adopted the host's text",
+        await evaluate(silentPage, "window.handle.engine.hostText"), "beta gamma");
+      // The gesture is undoable, like every other host edit: a cut that cannot be undone
+      // makes `u` silently skip a step.
+      await evaluate(silentPage, `document.getElementById("editor").focus()`);
+      await typeKeys(silentPage, "<Escape>");
+      await typeKeys(silentPage, "u");
+      await sleep(200);
+      check("...and it is ONE undoable step",
+        await evaluate(silentPage, "window.handle.engine.hostText"), "alpha\nbeta gamma");
+      try { silentPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- the same host, but it leaves the range where it was --------------
+    // No selectionchange at all, so the collapse path above never runs: only the bounded
+    // read-back after a destructive host key can catch this one.
+    {
+      const silentPage = await openPage(chromePort, `http://127.0.0.1:${port}/silent`);
+      await waitFor(silentPage, "!!window.ready", 10000);
+      await evaluate(silentPage, "window.hostLog.leaveRange = true; document.getElementById('editor').focus()");
+      await sleep(120);
+      await evaluate(silentPage, "window.selectAlpha()");
+      await sleep(120);
+      await sendKey(silentPage, "Delete");
+      await sleep(300);
+      check("a silent delete that leaves the range alone still ends visual",
+        await evaluate(silentPage, "window.handle.engine.visual"), null);
+      check("...and the buffer still adopted the host's text",
+        await evaluate(silentPage, "window.handle.engine.hostText"), "beta gamma");
+      try { silentPage.close(); } catch { /* ignore */ }
     }
 
     // ---- a host that only accepts edits through its own key pipeline ------

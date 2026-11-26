@@ -477,6 +477,22 @@ from before this change. A host edit that changes the text ends visual mode outr
 anchor's referent is gone), which is the accepted cost of letting the browser perform
 `Ctrl-X`/`Ctrl-V`.
 
+**The collapse is ambiguous, and the TEXT decides.** A collapsed caret while a selection is
+live means one of two things: the host took our range away (re-assert it) or the host
+deleted the text in its own model and told us nothing (absorb it as a host edit). The
+discriminator is a comparison against the host's own text, made **before** re-asserting —
+otherwise the stale anchor is re-projected onto whatever slid up into the selection's place.
+Google Keep is the host that forces this: `<delete>` over a selection fires **no
+`beforeinput` and no `input` at all** (measured 2026-11-26), so the collapse is the only
+signal there is; `x` and `s` were unaffected because they delete through the engine. Keep's
+`Ctrl-X` has the same shape (`cut` and nothing else), which is why both are handled by the
+same path.
+
+Because a host may also re-render and leave the range where it was, a destructive key the
+host keeps (`Delete` / `Backspace`) while a selection is live triggers a bounded read-back
+(0 ms and 80 ms) — the same shape as the cut handler. It is gated on a **real** text change,
+so a Backspace that deleted nothing cannot end the selection.
+
 ### The classic clipboard keys
 
 `Shift+Delete` (cut), `Ctrl+Insert` (copy) and `Shift+Insert` (paste) are the older set, and

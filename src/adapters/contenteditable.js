@@ -295,6 +295,24 @@ export class ContenteditableAdapter {
     this.syncFromHost({ fromInput: true, deleted: inputType.startsWith("delete") });
   }
 
+  /**
+   * Read the document back after a key the HOST kept, when a selection is live.
+   *
+   * A host can delete text in its own model and tell us nothing at all — Google Keep
+   * fires neither `beforeinput` nor `input` for <delete> on a selection (measured
+   * 2026-11-26). The collapse of the native range is the usual signal and it is handled in
+   * `_onSelectionChange`, but a host that re-renders and restores a range emits no change
+   * at all, so after a destructive key we verify instead of assuming. Gated on a REAL text
+   * change: a Backspace that deleted nothing must not end the selection.
+   */
+  _readbackHostEdit() {
+    for (const ms of [0, 80]) setTimeout(() => {
+      if (this._destroyed || this._typing || this._draining) return;
+      if (getFlatText(this.el) === this.engine.hostText) return;
+      this.syncFromHost({ fromInput: true, deleted: true });
+    }, ms);
+  }
+
   /** Flat offsets of both ends of the host selection, or null when it is elsewhere. */
   _selection() {
     const sel = window.getSelection();
@@ -330,9 +348,22 @@ export class ContenteditableAdapter {
     if (this._isEcho(sel)) return;
 
     if (sel.collapsed) {
-      // Collapsed while the engine is in charwise visual: our range was taken away.
-      // Put it back, bounded (see textarea.js for why this is not a loop).
-      if (this.engine.mode === Mode.VISUAL && !this._projectionOff) { this._reassert(); return; }
+      // A collapsed caret while a selection is live has two causes, and they take opposite
+      // answers. If the TEXT is unchanged, the host merely took our range away — put it
+      // back. If the text moved, the host edited the document in its OWN model and said
+      // nothing: Google Keep fires no `beforeinput` and no `input` for <delete> on a
+      // selection (measured 2026-11-26; `x` and `s` were fine because they go through the
+      // engine's own delete path), so this collapse is the only signal there is. Treating
+      // it as a stolen range re-projected the stale anchor over the text that slid up.
+      if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
+        if (getFlatText(this.el) !== this.engine.hostText) {
+          this.syncFromHost({ fromInput: true, deleted: true });
+          return;
+        }
+        // Collapsed while the engine is in charwise visual: our range was taken away.
+        // Put it back, bounded (see textarea.js for why this is not a loop).
+        if (this.engine.mode === Mode.VISUAL && !this._projectionOff) { this._reassert(); return; }
+      }
       if (this.engine.mode === Mode.INSERT) {
         // While inserting, the host's insertion point IS the model.
         this.engine.setText(fromField(getFlatText(this.el)), sel.focus);
@@ -544,7 +575,13 @@ export class ContenteditableAdapter {
     // no native selection to extend.
     this._menuProjection = false;
     const key = shiftMotionFor(e, this.engine.mode) ?? tokenFor(e, this.engine.mode);
-    if (key == null) return;
+    if (key == null) {
+      // The host owns this key, but if a selection is live and the key can destroy text we
+      // cannot rely on being told (see _readbackHostEdit).
+      if ((e.key === "Delete" || e.key === "Backspace")
+        && (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)) this._readbackHostEdit();
+      return;
+    }
 
     const wasInsert = this.engine.mode === Mode.INSERT || !!this.engine.replaceSession;
     const r = this.engine.feed(key);
