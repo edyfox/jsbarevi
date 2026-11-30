@@ -782,6 +782,14 @@ export class ContenteditableAdapter {
       this.el.innerHTML = restore.html;
       this._lastText = next;
       this._dispatchInput();
+      // …and then WATCH it. This branch used to return without any verification, while the
+      // other write paths end in `_verifySoon()`. A host that repaints its own model can
+      // therefore collapse the paragraph breaks we just restored, and nobody notices —
+      // which is precisely "undo messed up the line breaks" (Google Keep, 2026-11-30).
+      // Worse, `_verifyNow`'s rule for a break-only difference is to ADOPT it silently
+      // (right for a host normalizing its own line model, wrong for a lost line), so even
+      // with verification a lost break would have been accepted. Re-assert instead.
+      this._reassertRestore(restore.html, next, 0);
       return;
     }
     this._remember(prev, html);
@@ -932,6 +940,44 @@ export class ContenteditableAdapter {
         actual: actual.slice(0, 300),
       }).slice(0, 900));
     }
+  }
+
+  /**
+   * Make a restored markup line survive the host's own render.
+   *
+   * `_snaps` restoration puts the host's original blocks back verbatim, and a host that
+   * keeps its own document model can paint that model over the top a moment later. When
+   * what comes back is missing a LINE, that is not the host's line model — it is the
+   * user's paragraph — so re-assert the markup, bounded, and then say so. Deliberately no
+   * cursor move: a `j`/`k` nudge forces a re-render, which only helps a stale paint and
+   * moves the caret the user is working with (2026-11-30).
+   *
+   * Once the user types, the text is theirs and this stops: it only ever re-asserts the
+   * exact buffer the undo produced.
+   */
+  _reassertRestore(html, text, attempt) {
+    clearTimeout(this._restoreTimer);
+    this._restoreTimer = setTimeout(() => {
+      if (this.engine.hostText !== text) return;      // the user typed on; their text wins
+      const actual = getFlatText(this.el);
+      if (actual === text) return;                    // it held
+      traceState("restore-reverted", { attempt, blocks: this.el.children.length, len: actual.length, want: text.length });
+      if (attempt >= 2) {
+        // Out of attempts: leave the engine agreeing with the document (a disagreement is
+        // the ghost-text failure mode) and tell the user once, in the field.
+        this.engine.setText(fromField(actual), Math.min(this.engine.cursor, actual.length));
+        this._lastText = actual;
+        globalThis.__jsbareviReport?.("restore-reverted", JSON.stringify({
+          attempt, want: text.slice(0, 200), actual: actual.slice(0, 200),
+        }).slice(0, 900));
+        this.onStatus?.("this host reverted the restored line breaks", "error");
+        return;
+      }
+      this.el.innerHTML = html;
+      this._lastText = text;
+      this._dispatchInput();
+      this._reassertRestore(html, text, attempt + 1);
+    }, attempt === 0 ? 60 : 200);
   }
 
   /**
