@@ -25,8 +25,9 @@ import { attachSession } from "./session.js";
 import { tokenFor, shiftMotionFor } from "./keys.js";
 import { modeToReturn, applyReturnedMode } from "./focus-mode.js";
 import {
-  getFlatText, flatOffsetAt, flatOffsetFromSelection, setCursorAt, projectRange,
-  deleteRange, deleteBackwardAt, backspaceViaKey, insertTextAt, insertWithBreaks, caretRect, rangeRects, snapRange, snapInsert,
+  getFlatText, getBlocks, flatOffsetAt, flatOffsetFromSelection, setCursorAt, projectRange,
+  deleteRange, deleteBackwardAt, backspaceViaKey, insertTextAt, insertWithBreaks, insertParagraphAt,
+  caretRect, rangeRects, snapRange, snapInsert,
 } from "./contenteditable-dom.js";
 
 /**
@@ -42,17 +43,21 @@ import {
  * Off by default, bounded, and never throws: a broken trace must not break an edit.
  */
 let TRACE_ON = null;
+let TRACE_KEY = null;   // one ring per DOCUMENT (see traceState)
 const TRACE_MAX = 24;
 function traceState(msg, data) {
   try {
     if (TRACE_ON === null) TRACE_ON = globalThis.localStorage?.getItem("jsbarevi:debug") === "1";
     if (!TRACE_ON) return;
-    // Seed from localStorage, NOT from this document's attribute: the ring must survive a
-    // document change, and Keep's `#NOTE/…` route reloads the document mid-gesture. Seeding
-    // from the attribute made each new document start an empty ring and OVERWRITE the
-    // stored one — which is how a two-line trace looked like "the undo never ran".
-    const seed = globalThis.localStorage?.getItem("jsbarevi:trace");
-    const ring = JSON.parse(seed || document.documentElement.dataset.jsbareviTrace || "[]");
+    // ONE RING PER DOCUMENT, and it is the document's own key: a single shared key was
+    // overwritten by every tab on the origin, so my agent tabs and the user's window
+    // interleaved and a two-line trace looked like "the undo never ran" (2026-11-30). Reading
+    // a run means reading the key whose entries are the gesture you just performed.
+    if (!TRACE_KEY) {
+      const id = (globalThis.crypto?.randomUUID?.() || Math.random().toString(36)).replace(/-/g, "").slice(0, 8);
+      TRACE_KEY = "jsbarevi:trace:" + id;
+    }
+    const ring = JSON.parse(globalThis.localStorage?.getItem(TRACE_KEY) || "[]");
     ring.push(`${msg} ${JSON.stringify(data || {})}`);
     const trimmed = ring.slice(-TRACE_MAX);
     document.documentElement.dataset.jsbareviTrace = JSON.stringify(trimmed);
@@ -60,7 +65,7 @@ function traceState(msg, data) {
     // bug needs the notes, the extension and the relay all alive at once, and twice today
     // the relay dropped and took the evidence with it (the DOM attribute dies with the
     // document; this does not — any later tab on the same origin can read it).
-    globalThis.localStorage?.setItem("jsbarevi:trace", JSON.stringify(trimmed));
+    globalThis.localStorage?.setItem(TRACE_KEY, JSON.stringify(trimmed));
   } catch { /* a trace must never break the edit it describes */ }
 }
 
@@ -794,6 +799,22 @@ export class ContenteditableAdapter {
       return;
     }
     this._remember(prev, html);
+    // `o` / `O` open a LINE. That is a structural edit, and it belongs at the end (or start)
+    // of the current line — not wherever a character diff happens to land. When the engine's
+    // buffer has drifted from the document, the diff offset falls MID-block and the generic
+    // write produces one block holding two breaks ("two new lines", caret left behind in
+    // Google Keep, 2026-11-30). Handle it the way Input Vim's `_doInsertEnter` does:
+    // insertParagraph at the line boundary, a second one for a mid-block split, and
+    // reposition the caret on the next tick because the host's DOM updates settle later.
+    const entry = this.engine.insertEntry;
+    if (entry && (entry.kind === "o" || entry.kind === "O") && !this._slow) {
+      if (this._openLineEntry(entry.kind, prev, next)) {
+        this._lastText = getFlatText(this.el);
+        this._dispatchInput();
+        this._verifySoon();
+        return;
+      }
+    }
     // The miss is the interesting case: a snapshot SHOULD have matched an exact undo, and
     // when it does not the text diff runs against block structure it cannot rebuild.
     traceState("diff", { snaps: this._snaps.length, nextLen: next.length, prevLen: prev.length,
@@ -941,6 +962,50 @@ export class ContenteditableAdapter {
         actual: actual.slice(0, 300),
       }).slice(0, 900));
     }
+  }
+
+  /**
+   * Open a line for `o` / `O`, as a PARAGRAPH at the line boundary.
+   *
+   * `o` and `O` are structural: vim opens a line below / above the line the caret is on,
+   * whatever column it sits in. A character diff cannot say that — it says "a newline at
+   * offset N", which is only a line boundary while the engine's buffer and the document
+   * agree. They drift (a host edit, a reflow), the offset lands MID-block, and Chrome turns
+   * one text newline into one block holding two breaks: two lines appear and the caret has
+   * nowhere new to go.
+   *
+   * Input Vim's `_doInsertEnter` solved this and is the model here: anchor at the computed
+   * line boundary, use `insertParagraph` (the host's own "new line"), issue a SECOND one
+   * when the boundary turned out to be mid-block, and move the caret on the next tick —
+   * their comment says it plainly: "Cursor lands on the wrong block after insertParagraph.
+   * Defer repositioning so ProseMirror's async DOM updates settle."
+   */
+  _openLineEntry(kind, prev, next) {
+    const blocks = getBlocks(this.el);
+    if (blocks.length === 1 && blocks[0] === this.el) return false; // flat host: "\n" IS the line
+    const d = diffRange(prev, next);
+    if (d.to !== d.from || d.insert !== "\n") return false;        // not a bare newline
+    const at = d.from;
+    const lineStart = prev.lastIndexOf("\n", Math.max(0, at - 1)) + 1;
+    // `o` opens BELOW the line, so the split belongs at that line's END. The diff reports
+    // the position right AFTER its existing newline (the inserted one is adjacent to it),
+    // which is the START of the next line — one character too far.
+    const anchor = kind === "o"
+      ? (at > 0 && prev[at - 1] === "\n" ? at - 1 : at)
+      : lineStart;
+    traceState("open-line", { kind, at, lineStart, anchor, blocks: blocks.length });
+    if (!insertParagraphAt(this.el, anchor)) return false;
+    let text = getFlatText(this.el);
+    if (text !== next) {
+      insertParagraphAt(this.el, anchor);                           // mid-block split needs two
+      text = getFlatText(this.el);
+      if (text !== next) return false;
+    }
+    const caret = kind === "o" ? anchor + 1 : anchor;
+    setTimeout(() => {
+      if (this.engine.mode === Mode.INSERT) { setCursorAt(this.el, caret); this._updateCaret(); }
+    }, 0);
+    return true;
   }
 
   /**
