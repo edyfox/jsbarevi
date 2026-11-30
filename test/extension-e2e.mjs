@@ -27,7 +27,10 @@ import {
 } from "./lib/cdp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+// Which build to test. `dist/` by default; `JSBAREVI_EXT_DIR` points the harness at an
+// EXTRACTED artifact so a release gate can test the zip it is about to ship, not the folder
+// that produced it (they are not the same thing once anything has been rebuilt).
+const DIST = process.env.JSBAREVI_EXT_DIR ? path.resolve(process.env.JSBAREVI_EXT_DIR) : path.join(ROOT, "dist");
 // The artifact under test records its own identity in dist/build.json — the file the popup
 // and `:version` are meant to agree with. Comparing against it (instead of a literal here)
 // keeps this test from blessing a stale label: it blessed `0.1.0` on every build to 0.6.0.

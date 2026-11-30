@@ -370,6 +370,43 @@ permission justifications, screenshots and the privacy policy are in `store/`
 (`listing.md`, `PRIVACY.md`, `screenshots/`, `promo-440x280.png`). The listing needs a
 **public privacy-policy URL** — host `store/PRIVACY.md` and paste the URL.
 
+### Before you upload — the gate and the smoke list
+
+**`npm run release:check`** is the gate, and it exists because 0.6.1 was published broken and
+sat in the Store for weeks: every test ran against `dist/`, the upload came from
+`dist/jsbarevi-<v>.zip`, and nothing ever loaded the zip. A release is the one moment where
+"it works on my tree" is the wrong question.
+
+It refuses to pass unless all of these hold:
+
+1. the working tree is clean (a dirty build stamps `+dirty`);
+2. the version is not already tagged (publishing over a tag is a silent re-release);
+3. `npm run test:all` passes;
+4. the zip extracts, and `manifest.version` / `version_name` / `build.json` agree with
+   `package.json` and are not dirty;
+5. **the EXTRACTED ZIP** passes `test/extension-e2e.mjs` (the harness takes
+   `JSBAREVI_EXT_DIR`, so the artifact under test is the artifact you ship);
+6. it prints the size and sha256 for the tag message.
+
+`npm run release:check -- --fast` skips step 3 for a re-run after a docs-only change. It
+never skips step 5.
+
+**Then the smoke list — a machine cannot log into these hosts.** Five minutes, in this order,
+on the build you are about to upload:
+
+| # | where | do | expect |
+|---|---|---|---|
+| 1 | any plain `<textarea>` | `Esc`, then `x` | the character under the cursor goes, badge reads `NORMAL` |
+| 2 | same field, `Esc` | press `Backspace` | cursor steps LEFT, nothing is deleted (the 0.7.0 rule) |
+| 3 | Gmail compose, three lines | `Esc`, `0`, `o` | exactly ONE new line, caret on it; `i` types there |
+| 4 | Gmail, same note | `<delete>` a line, `Esc`, `u` | the line comes back with its break |
+| 5 | Google Keep note | `Esc`, `dd` on a normal line, `u` | one line gone, then restored WITH its break. Keep is text-only for structural commands — an odd `o` there is the documented boundary, not a failure |
+| 6 | Cursor composer | `Esc`, `dw`, `u` | word gone, then restored |
+| 7 | Lark composer | motions, insert, `:q` | works; destructive commands refused with a message (scoped seam) |
+| 8 | DevTools on any page | read `document.documentElement.dataset.jsbareviBuild` | equals the released `version_name` (e.g. `0.7.0+41d067d`) — this is how you prove the Store is serving the build you tested |
+
+If a row fails, do not upload: the fix belongs in the code and the gate, not in the release notes.
+
 **Recording a release (decided 2026-11-24).** The **Chrome Web Store is the distribution
 channel**; this repo does not publish GitHub *Releases*. What it does is **tag the commit
 the uploaded zip was built from**:
