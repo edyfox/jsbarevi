@@ -441,6 +441,8 @@ export class ContenteditableAdapter {
     // document is the authority (`_commitBody` already says so): adopt its text FIRST, so
     // the offsets below index the same string, then take the selection. Never write here.
     const dom = getFlatText(this.el);
+    traceState("visual-from-host", { anchor, head, blocks: this.el.children.length,
+      domLen: dom.length, engineLen: this.engine.hostText.length, same: dom === this.engine.hostText });
     if (dom !== this.engine.hostText) {
       traceState("visual-adopted-text", { blocks: this.el.children.length, domLen: dom.length, engineLen: this.engine.hostText.length });
       this.engine.setText(fromField(dom), Math.min(sel.focus, dom.length));
@@ -785,6 +787,11 @@ export class ContenteditableAdapter {
     }
 
     const { from, to, insert } = diffRange(prev, next);
+    // WHICH characters, not just how many: `from`/`to` in flat offsets, and the inserted
+    // text quoted. An offset that sits at 0 (or at a block boundary) is the signature of
+    // the empty-block normalization that sends an insert into the block BELOW.
+    traceState("diff-range", { from, to, del: to - from, ins: JSON.stringify(insert).slice(0, 40),
+      prevBlocks: this.el.children.length, prevLen: prev.length, nextLen: next.length });
 
     // A host can forbid edits that DELETE text (`__jsbareviDestructiveEdits === false`, from
     // the payload's config). Lark's editor-kit keeps its own model and both accepts and then
