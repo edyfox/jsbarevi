@@ -47,7 +47,12 @@ function traceState(msg, data) {
   try {
     if (TRACE_ON === null) TRACE_ON = globalThis.localStorage?.getItem("jsbarevi:debug") === "1";
     if (!TRACE_ON) return;
-    const ring = JSON.parse(document.documentElement.dataset.jsbareviTrace || "[]");
+    // Seed from localStorage, NOT from this document's attribute: the ring must survive a
+    // document change, and Keep's `#NOTE/…` route reloads the document mid-gesture. Seeding
+    // from the attribute made each new document start an empty ring and OVERWRITE the
+    // stored one — which is how a two-line trace looked like "the undo never ran".
+    const seed = globalThis.localStorage?.getItem("jsbarevi:trace");
+    const ring = JSON.parse(seed || document.documentElement.dataset.jsbareviTrace || "[]");
     ring.push(`${msg} ${JSON.stringify(data || {})}`);
     const trimmed = ring.slice(-TRACE_MAX);
     document.documentElement.dataset.jsbareviTrace = JSON.stringify(trimmed);
