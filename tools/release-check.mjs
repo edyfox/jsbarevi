@@ -57,6 +57,16 @@ step(`0.0.0 is untouched`.replace("0.0.0", pkg.version), () => {
   ok(`${tag} is a new version`, pkg.version);
 });
 
+// STOP HERE if preflight failed. Building anyway would overwrite
+// `dist/jsbarevi-<version>.zip` — the file named exactly like the published artifact — with
+// bytes from a different commit. That is the provenance trap this gate exists to prevent
+// (it happened on the first run of this script, against the real 0.7.0 zip).
+if (failed) {
+  console.log(`\n${steps.join("\n")}`);
+  console.log("\n\x1b[31mRELEASE BLOCKED\x1b[0m before the build — nothing was overwritten.\n");
+  process.exit(1);
+}
+
 // 3. full suite -----------------------------------------------------------------
 if (FAST) skip("full suite (--fast)");
 else step("full suite (npm run test:all)", () => {
