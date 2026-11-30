@@ -227,6 +227,7 @@ export class ContenteditableAdapter {
     // back, or a detached field keeps an invisible caret — which is what `:q` looks like in
     // a rich composer that the host refuses to re-style (found in Lark, 2026-11-14).
     this.el.style.caretColor = "";
+    this._stopEmptyWatch();
     this.caret?.destroy();
     this.highlight?.destroy();
   }
@@ -1006,17 +1007,20 @@ export class ContenteditableAdapter {
     // them after a paragraph split — which the browser paints as two line boxes. One of the
     // two is harmless; two is the "two new lines" the user sees. Trim the empty block to a
     // single placeholder, on this tick and once more after the host's render settles.
-    const settle = () => {
+    setTimeout(() => {
       this._trimEmptyBlocks();
       if (this.engine.mode === Mode.INSERT) { setCursorAt(this.el, caret); this._updateCaret(); }
-    };
-    setTimeout(settle, 0);
-    setTimeout(() => this._trimEmptyBlocks(), 80);
+    }, 0);
+    // …and keep watching for a moment: Keep pads the new block again ~150 ms later, on its
+    // own, with no input event and no mutation of ours to react to (measured 2026-11-30:
+    // one placeholder immediately, two by 150 ms). Fixed timers guess; the observer knows.
+    this._watchEmptyBlocks();
     return true;
   }
 
   /** Collapse a block that holds nothing but <br>s down to ONE placeholder. */
   _trimEmptyBlocks() {
+    let trimmed = 0;
     for (const b of getBlocks(this.el)) {
       if (b.nodeType !== 1) continue;
       if ((b.textContent || "").trim() !== "") continue;
@@ -1024,8 +1028,41 @@ export class ContenteditableAdapter {
       const brs = b.querySelectorAll("br");
       if (brs.length < 2) continue;
       for (let i = 1; i < brs.length; i++) brs[i].remove();
+      trimmed += brs.length - 1;
       traceState("empty-block-trimmed", { removed: brs.length - 1 });
     }
+    return trimmed;
+  }
+
+  /**
+   * Trim empty blocks while the host is still settling, then stop.
+   *
+   * Bounded on purpose: the host may re-pad after every trim, and a loop that never rests
+   * would fight it forever. Eight trims inside this window is generous for one line-opening
+   * and cheap to abandon.
+   */
+  _watchEmptyBlocks() {
+    if (this._emptyWatch) return;
+    const state = { budget: 8, timer: null };
+    this._emptyWatch = new MutationObserver(() => {
+      if (state.timer || state.budget <= 0) return;
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        if (!this.el.isContentEditable) { this._stopEmptyWatch(); return; }
+        if (this._trimEmptyBlocks()) state.budget--;
+        if (state.budget <= 0) this._stopEmptyWatch();
+      }, 50);
+    });
+    this._emptyWatch.observe(this.el, { childList: true, subtree: true, characterData: true });
+    state.stopAt = setTimeout(() => this._stopEmptyWatch(), 1500);
+    this._emptyWatchState = state;
+  }
+
+  _stopEmptyWatch() {
+    if (this._emptyWatch) { this._emptyWatch.disconnect(); this._emptyWatch = null; }
+    if (this._emptyWatchState?.timer) clearTimeout(this._emptyWatchState.timer);
+    if (this._emptyWatchState?.stopAt) clearTimeout(this._emptyWatchState.stopAt);
+    this._emptyWatchState = null;
   }
 
   /**
