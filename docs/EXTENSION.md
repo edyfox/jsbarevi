@@ -419,11 +419,17 @@ The tag message carries the pairing nobody can recover later: the runtime `versi
 (`<version>+<commit>`), which artifact was uploaded, and what changed since the previous
 tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e` and `v0.7.0 → 41d067d` are the releases so far.
 
-| release | commit | artifact | notes |
-|---|---|---|---|
-| `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | first Store upload |
-| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | native-selection behaviour |
-| `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
+| release | commit | artifact | status | notes |
+|---|---|---|---|---|
+| `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
+| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour. It sat in the Store for weeks with no record saying so; the release gate (§ "Before you upload") exists because of it |
+| `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | uploaded 2026-11-30, **awaiting review** | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
+
+**The status column is not decoration.** A release that turns out to be broken gets its row
+marked *in the same commit that fixes it* — that is the record a user, a future session or a
+support thread needs, and `0.6.1` is the cautionary case: the fixes landed one commit at a
+time, every one of them describing its own bug, and **none of them said "the published build
+is broken"**. The table stayed reassuring while the Store served a bad version.
 
 `v0.7.0` jumps from the published `0.6.1` over the whole 0.6.2–0.6.25 line, because none of
 those were uploaded — the tag message lists what a user actually sees. HEAD is one docs

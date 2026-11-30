@@ -10,8 +10,10 @@ contract, and a real editor behind `:e` when the field is not enough.
 > 500 differential cases match real `vim`, 386 engine cases, 266 unit, 408 register-matrix
 > cells, 251 end-to-end checks in real headless Chrome (plus 54 in a rich contenteditable
 > composer), and 57 more that drive the *packaged* extension (content script, settings,
-> service-worker transport) in Chrome for Testing. **0.6.1 is published on the Chrome Web
-> Store** —
+> service-worker transport) in Chrome for Testing. **The published build is 0.7.0** (uploaded
+> 2026-11-30, pending Store review; it replaces **0.6.1, which is known broken** — see
+> `docs/EXTENSION.md` § "Recording a release")** —
+> the Chrome Web Store listing is
 > [jsbarevi — vi keys in any text field](https://chromewebstore.google.com/detail/jsbarevi-%E2%80%94-vi-keys-in-any/kjkagomcgiagbieohmbapadgjojcpmea)
 > — and the unpacked package can still be loaded for development (`npm run build:ext`).
 
