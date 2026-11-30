@@ -1002,10 +1002,30 @@ export class ContenteditableAdapter {
       if (text !== next) return false;
     }
     const caret = kind === "o" ? anchor + 1 : anchor;
-    setTimeout(() => {
+    // The host pads an empty block with its own placeholder <br>, and Keep leaves TWO of
+    // them after a paragraph split — which the browser paints as two line boxes. One of the
+    // two is harmless; two is the "two new lines" the user sees. Trim the empty block to a
+    // single placeholder, on this tick and once more after the host's render settles.
+    const settle = () => {
+      this._trimEmptyBlocks();
       if (this.engine.mode === Mode.INSERT) { setCursorAt(this.el, caret); this._updateCaret(); }
-    }, 0);
+    };
+    setTimeout(settle, 0);
+    setTimeout(() => this._trimEmptyBlocks(), 80);
     return true;
+  }
+
+  /** Collapse a block that holds nothing but <br>s down to ONE placeholder. */
+  _trimEmptyBlocks() {
+    for (const b of getBlocks(this.el)) {
+      if (b.nodeType !== 1) continue;
+      if ((b.textContent || "").trim() !== "") continue;
+      if (b.querySelector("img, [contenteditable=false]")) continue;
+      const brs = b.querySelectorAll("br");
+      if (brs.length < 2) continue;
+      for (let i = 1; i < brs.length; i++) brs[i].remove();
+      traceState("empty-block-trimmed", { removed: brs.length - 1 });
+    }
   }
 
   /**

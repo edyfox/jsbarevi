@@ -47,6 +47,14 @@ function isPlaceholderBR(br) {
 /** Text of one block, with placeholder BRs contributing nothing. */
 function blockText(block) {
   if (block.nodeType === 3) return block.textContent.replace(ZERO_WIDTH, "");
+  // A block with NO text of its own is an EMPTY LINE, however many <br>s it carries: those
+  // are placeholders a host pads an empty block with, not line breaks. Google Keep leaves
+  // two of them after a paragraph split (measured 2026-11-30), and counting the first as a
+  // "\n" turned one new line into two — in our own flat model, before the host rendered
+  // anything.
+  if (!block.textContent.replace(ZERO_WIDTH, "").trim() && !block.querySelector("img, [contenteditable=false]")) {
+    if (block.querySelectorAll("br").length > 1) return "";
+  }
   const parts = [];
   const walk = (node) => {
     for (let child = node.firstChild; child; child = child.nextSibling) {
