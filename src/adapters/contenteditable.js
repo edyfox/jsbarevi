@@ -30,6 +30,30 @@ import {
 } from "./contenteditable-dom.js";
 
 /**
+ * A field-report trace, readable from the DOM instead of a console.
+ *
+ * Diagnosing an undo that "joined two lines" in Google Keep took four sessions of
+ * inferring from outside: the host owns the document, a key the host takes never reaches
+ * any listener, and the adapter's own branch (markup restore vs text diff, snapshot taken
+ * or not) is invisible once the fact. `localStorage["jsbarevi:debug"] = "1"` turns this
+ * on and every decision lands in `document.documentElement.dataset.jsbareviTrace` — one
+ * attribute read for anyone, no DevTools, no isolated-world globals to reach into.
+ *
+ * Off by default, bounded, and never throws: a broken trace must not break an edit.
+ */
+let TRACE_ON = null;
+const TRACE_MAX = 24;
+function traceState(msg, data) {
+  try {
+    if (TRACE_ON === null) TRACE_ON = globalThis.localStorage?.getItem("jsbarevi:debug") === "1";
+    if (!TRACE_ON) return;
+    const ring = JSON.parse(document.documentElement.dataset.jsbareviTrace || "[]");
+    ring.push(`${msg} ${JSON.stringify(data || {})}`);
+    document.documentElement.dataset.jsbareviTrace = JSON.stringify(ring.slice(-TRACE_MAX));
+  } catch { /* a trace must never break the edit it describes */ }
+}
+
+/**
  * Do two texts differ ONLY in line breaks?
  *
  * The question the adapter needs after an edit: a host that owns its block structure may
@@ -313,7 +337,9 @@ export class ContenteditableAdapter {
    * `_commitBody` restores it verbatim, chips and blocks included.
    */
   _snapshotBeforeHostEdit() {
-    this._remember(getFlatText(this.el), this.el.innerHTML);
+    const text = getFlatText(this.el);
+    traceState("snapshot", { len: text.length, blocks: this.el.children.length, snaps: this._snaps.length + 1 });
+    this._remember(text, this.el.innerHTML);
   }
 
   /**
@@ -599,6 +625,7 @@ export class ContenteditableAdapter {
     if (key == null) {
       // The host owns this key, but if a selection is live and the key can destroy text we
       // cannot rely on being told (see _readbackHostEdit).
+      traceState("declined", { key: e.key, mode: this.engine.mode, live: !!this.engine.visual });
       if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
         this._snapshotBeforeHostEdit();
         if (e.key === "Delete" || e.key === "Backspace") this._readbackHostEdit();
@@ -723,6 +750,7 @@ export class ContenteditableAdapter {
     const html = this.el.innerHTML;
     const restore = this._snaps.find((s) => s.text === next && s.html !== html);
     if (restore) {
+      traceState("restore", { fromBlocks: this.el.children.length, nextLen: next.length, prevLen: prev.length, snaps: this._snaps.length });
       // An exact restoration (vim's u, or a redo): put the host's own markup back so
       // chips and inline marks survive. A text diff cannot re-create an element, and
       // undoing a deleted mention into plain text would be a lie about the document.
@@ -732,6 +760,10 @@ export class ContenteditableAdapter {
       return;
     }
     this._remember(prev, html);
+    // The miss is the interesting case: a snapshot SHOULD have matched an exact undo, and
+    // when it does not the text diff runs against block structure it cannot rebuild.
+    traceState("diff", { snaps: this._snaps.length, nextLen: next.length, prevLen: prev.length,
+      nextBlocks: next.split("\n").length, prevBlocks: prev.split("\n").length, htmlLen: html.length });
 
     // A host that has already disagreed once gets the slow path from then on.
     if (this._slow) {
