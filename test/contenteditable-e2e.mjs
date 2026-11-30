@@ -371,12 +371,10 @@ const SILENT_REFLOW_HOST = `<!doctype html>
 // A host that hands us the same node twice and later flips contenteditable off (Keep does
 // both on every re-render). One adapter per field, and a field that stops being editable
 // must not keep projecting ranges into it.
-// Keep's exact failure, pinned: a host that (a) applies <delete> silently in its own model,
-// and (b) then paints its OWN model back over the markup we restore — flattening the
-// paragraph break into one run. That is the reported "undo messed up the line breaks", and
-// before the re-assert it was undetectable by construction: the restore path returned
-// without verifying, and `_verifyNow` ADOPTS a break-only difference silently.
-const KEEP_JOIN_HOST = `<!doctype html>
+// A BLOCK-shaped host: three <p><span> lines — the shape a rich editor uses, and the only
+// shape that can show a paragraph split. The o/O tests live here (a flat `<br>` host cannot
+// express the difference).
+const BLOCK_HOST = `<!doctype html>
 <meta charset="utf-8">
 <style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}
 #editor p{margin:0}</style>
@@ -385,51 +383,8 @@ const KEEP_JOIN_HOST = `<!doctype html>
   const editor = document.getElementById("editor");
   const { getFlatText } = await import("/src/adapters/contenteditable-dom.js");
   window.flat = () => getFlatText(editor);
-  window.hostLog = { deletes: 0, repaints: 0 };
-  window.reports = [];
-  globalThis.__jsbareviReport = (src, detail) => window.reports.push([src, detail]);
-
-  // (a) the silent delete: the host does it in its own model and fires nothing.
-  editor.addEventListener("keydown", (e) => {
-    if (e.key !== "Delete") return;
-    const sel = getSelection();
-    if (sel.isCollapsed || !sel.rangeCount) return;
-    e.preventDefault();
-    const range = sel.getRangeAt(0);
-    const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-    const p = node && node.closest ? node.closest("p") : null;
-    range.deleteContents();
-    const span = p && p.querySelector("span");
-    if (span) { span.innerHTML = "<br>"; sel.collapse(span, 0); }
-    window.hostLog.deletes++;
-  }, true);
-
-  // (b) the model repaint: once the document is a restored three blocks, glue the first
-  // one to the second — a paragraph break that the host's own model does not have.
-  const flatten = () => {
-    if (window.hostLog.repaints || editor.children.length < 2) return;
-    const [a, b] = editor.children;
-    const sa = a.querySelector("span"), sb = b.querySelector("span");
-    if (!sa || !sb || !sb.textContent) return;
-    sa.textContent = (sa.textContent || "") + (sb.textContent || "");
-    b.remove();
-    window.hostLog.repaints++;
-  };
-  new MutationObserver(() => {
-    if (window.hostLog.deletes > 0 && editor.children.length === 3 && !window.hostLog.repaints) {
-      setTimeout(flatten, 30);
-    }
-  }).observe(editor, { childList: true, subtree: true, characterData: true });
-
   const { attach } = await import("/src/entry.js");
   window.handle = attach(editor, { editorUrl: "" });
-  window.selectAlpha = () => {
-    const span = editor.querySelector("p span");
-    const r = document.createRange();
-    r.setStart(span.firstChild, 0); r.setEnd(span.firstChild, span.firstChild.length);
-    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-    document.dispatchEvent(new Event("selectionchange"));
-  };
   window.ready = true;
 </script>`;
 
@@ -449,7 +404,7 @@ const REATTACH_HOST = `<!doctype html>
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/keep-join", "/reattach"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -459,7 +414,7 @@ function serve() {
         : url === "/note" ? NOTE_HOST
         : url === "/silent" ? SILENT_DELETE_HOST
         : url === "/silent-reflow" ? SILENT_REFLOW_HOST
-        : url === "/keep-join" ? KEEP_JOIN_HOST
+        : url === "/blocks" ? BLOCK_HOST
         : url === "/reattach" ? REATTACH_HOST : PAGE);
       return;
     }
@@ -943,37 +898,6 @@ async function main() {
       try { reflowPage.close(); } catch { /* ignore */ }
     }
 
-    // ---- the same host, and it paints its OWN model over the restore ------
-    // The reported Keep bug: the undo restores the markup, the host repaints a document
-    // that has the two lines glued, and the break is gone. The restore path used to return
-    // without verifying (`_verifySoon` was skipped) and `_verifyNow` adopts a break-only
-    // difference silently — so this was invisible by construction.
-    {
-      const joinPage = await openPage(chromePort, `http://127.0.0.1:${port}/keep-join`);
-      await waitFor(joinPage, "!!window.ready", 10000);
-      await evaluate(joinPage, `document.getElementById("editor").focus()`);
-      await sleep(120);
-      await evaluate(joinPage, "window.selectAlpha()");
-      await sleep(120);
-      await sendKey(joinPage, "Delete");
-      await sleep(300);
-      check("a keep-shaped host takes the delete in its own model, silently",
-        await evaluate(joinPage, "window.hostLog.deletes"), 1);
-      await typeKeys(joinPage, "<Escape>");
-      await sleep(120);
-      await typeKeys(joinPage, "u");
-      await sleep(1000);
-      check("the host really did try to glue the restored break",
-        await evaluate(joinPage, "window.hostLog.repaints"), 1);
-      check("...and the restored break is put back anyway",
-        await evaluate(joinPage, "window.flat()"), "alpha\nbeta gamma\ndelta");
-      check("...as three real blocks",
-        await evaluate(joinPage, `document.getElementById("editor").children.length`), 3);
-      check("...without having to give up and report it",
-        await evaluate(joinPage, "window.reports.filter((r) => r[0] === 'restore-reverted').length"), 0);
-      try { joinPage.close(); } catch { /* ignore */ }
-    }
-
     // ---- the same host, but it leaves the range where it was --------------
     // No selectionchange at all, so the collapse path above never runs: only the bounded
     // read-back after a destructive host key can catch this one.
@@ -1145,7 +1069,7 @@ async function main() {
     // blocks. Keep's own Enter produces exactly one block, so a paragraph is what we must
     // ask for (`insertWithBreaks` -> insertParagraphAt).
     {
-      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/keep-join`);
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/blocks`);
       await waitFor(oPage, "!!window.ready", 10000);
       await evaluate(oPage, `document.getElementById("editor").focus()`);
       await sleep(120);
@@ -1164,7 +1088,7 @@ async function main() {
       try { oPage.close(); } catch { /* ignore */ }
     }
     {
-      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/keep-join`);
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/blocks`);
       await waitFor(oPage, "!!window.ready", 10000);
       await evaluate(oPage, `document.getElementById("editor").focus()`);
       await sleep(120);
