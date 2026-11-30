@@ -782,6 +782,7 @@ export class ContenteditableAdapter {
       this.el.innerHTML = restore.html;
       this._lastText = next;
       this._dispatchInput();
+      this._nudgeRepaint();
       // …and then WATCH it. This branch used to return without any verification, while the
       // other write paths end in `_verifySoon()`. A host that repaints its own model can
       // therefore collapse the paragraph breaks we just restored, and nobody notices —
@@ -943,6 +944,31 @@ export class ContenteditableAdapter {
   }
 
   /**
+   * Make the browser actually paint a subtree we just replaced.
+   *
+   * `innerHTML = restore.html` puts the right blocks in the DOM, and in Google Keep the
+   * screen keeps showing the OLD line until something else invalidates it — the user
+   * reported "any single cursor movement fixes it", and the document read back perfect
+   * while the paint was stale (2026-11-30). A caret move is what normally invalidates
+   * those line boxes, and moving the user's cursor to fix our own write is not a fix.
+   *
+   * So invalidate the layer ourselves: a compositing hint plus a forced style/layout
+   * flush, then put the style back. Reversible, caret-free, and cheap — one element, one
+   * frame.
+   */
+  _nudgeRepaint() {
+    const el = this.el;
+    if (!el || !el.style) return;
+    const before = el.style.transform;
+    try {
+      el.style.transform = "translateZ(0)";
+      void el.offsetHeight;
+      el.style.transform = before;
+      void el.offsetHeight;
+    } catch { /* a paint hint must never break the edit */ }
+  }
+
+  /**
    * Make a restored markup line survive the host's own render.
    *
    * `_snaps` restoration puts the host's original blocks back verbatim, and a host that
@@ -976,6 +1002,7 @@ export class ContenteditableAdapter {
       this.el.innerHTML = html;
       this._lastText = text;
       this._dispatchInput();
+      this._nudgeRepaint();
       this._reassertRestore(html, text, attempt + 1);
     }, attempt === 0 ? 60 : 200);
   }
