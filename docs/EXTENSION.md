@@ -398,6 +398,24 @@ thing `dist/` is kept out of git to avoid, and the near-miss on 2026-11-23 was a
 zip two releases old. Revisit only if someone needs a stable download link without the
 Store, or if a signed archive/SBOM becomes worth attaching.
 
+**Only a Store upload gets a `v<version>` tag** (decided 2026-11-30, Edward). The `v*`
+namespace means exactly one thing: *this zip was published*. Development checkpoints do not
+get tags — the work is already named by the commit subject, which is all a tag message would
+repeat, and a namespace with both kinds in it stops answering "what is the published
+version?".
+
+Before that rule the repo carried ten checkpoint tags from 2026-11-24. They were deleted on
+2026-11-30 (**labels only — every commit is still here**). Recreate any of them with
+`git tag -a <tag> <commit>` if it is ever needed again:
+
+| tag | commit | tag | commit |
+|---|---|---|---|
+| `v0.6.9` | `5bcb343` | `v0.6.16` | `8fc57cb` |
+| `v0.6.12` | `e2c9062` | `v0.6.17` | `4f5d9df` |
+| `v0.6.13` | `826c7fe` | `v0.6.19` | `d689cc0` |
+| `v0.6.14` | `4f1a3f0` | `v0.6.20` | `29f34f1` |
+| `v0.6.15` | `d7f6dfb` | `v0.6.21` | `52dcfc2` |
+
 **In an Electron host (OpenCode Desktop, VS Code-family).** Copy `dist/` into the
 host's unpacked-extension directory (for OpenCode,
 `~/.local/share/opencode-desktop-extensions/jbarevi/`) and restart. A host patch is what
