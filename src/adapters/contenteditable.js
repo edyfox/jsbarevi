@@ -49,7 +49,13 @@ function traceState(msg, data) {
     if (!TRACE_ON) return;
     const ring = JSON.parse(document.documentElement.dataset.jsbareviTrace || "[]");
     ring.push(`${msg} ${JSON.stringify(data || {})}`);
-    document.documentElement.dataset.jsbareviTrace = JSON.stringify(ring.slice(-TRACE_MAX));
+    const trimmed = ring.slice(-TRACE_MAX);
+    document.documentElement.dataset.jsbareviTrace = JSON.stringify(trimmed);
+    // ALSO in localStorage, which is per-origin and outlives the tab. A live test of this
+    // bug needs the notes, the extension and the relay all alive at once, and twice today
+    // the relay dropped and took the evidence with it (the DOM attribute dies with the
+    // document; this does not — any later tab on the same origin can read it).
+    globalThis.localStorage?.setItem("jsbarevi:trace", JSON.stringify(trimmed));
   } catch { /* a trace must never break the edit it describes */ }
 }
 
