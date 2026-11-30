@@ -19,6 +19,11 @@
   if (typeof HTMLElement === "undefined") return;
   const proto = HTMLElement.prototype;
   if (proto.blur.__jsbareviBlocked) return;
+  // The MAIN world is a SEPARATE registration from the isolated one, and in Chrome they can
+  // fail independently: on 2026-11-30 this file was not injected at all while
+  // `content.js` was, so Escape ejected the field and the user's `u` was typed as text.
+  // Nothing on the page said so. This marker does, in one attribute read.
+  try { document.documentElement.dataset.jsbareviBlocker = "1"; } catch { /* no document */ }
 
   const nativeBlur = proto.blur;
   const blocked = function () {

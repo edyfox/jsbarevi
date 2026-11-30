@@ -180,6 +180,11 @@ export function attach(el, opts = {}) {
     const what = el.hasAttribute("contenteditable") ? "contenteditable" : el.tagName.toLowerCase();
     console.info(`[jsbarevi] ${BUILD} attached to`, what);
   }
+  // …and say it where a person can read it without a console: "is the engine alive, and
+  // which build?" was a 20-minute question twice on 2026-11-30 (a reload that silently
+  // stopped injecting looked exactly like a broken undo). `:version` needs a working
+  // engine in NORMAL mode, which is the thing that was broken.
+  try { document.documentElement.dataset.jsbareviBuild = BUILD; } catch { /* no document */ }
   const Adapter = adapterFor(el);
   const clipboard = opts.clipboard || clipboardFor();
   // Only the focused field's status line is visible, so the last attach owns the sink.

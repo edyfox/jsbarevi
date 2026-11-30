@@ -197,6 +197,11 @@ async function main() {
     await goto(page, port, "attach");
     check("textarea attached", await focusAndAttach(page, "field"), true);
     check("badge exists in the page", await evaluate(page, "!!document.querySelector('.jsbarevi-badge')"), true);
+    // Liveness markers a person (or an agent) can read without a console: "is the engine
+    // running, and which build?" cost two test cycles on 2026-11-30, when a reload left
+    // the content script dead and the symptom looked like a broken undo.
+    check("the page says which build is running", /^\d+\.\d+\.\d+\+[0-9a-f]{7,}/.test(await evaluate(page, "document.documentElement.dataset.jsbareviBuild || ''")), true);
+    check("the MAIN-world Escape blocker reports itself", await evaluate(page, "document.documentElement.dataset.jsbareviBlocker"), "1");
 
     // A freshly focused field starts in INSERT: a browser input accepts typing the
     // moment you click it, and the vi modes are one Escape away.
