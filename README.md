@@ -30,6 +30,23 @@ npm run dev                  # http://127.0.0.1:8080/test/e2e.html, `:e` proxied
 npm run build:ext            # dist/ + the Web Store zip
 ```
 
+### Where it is supported — and where it is text-only
+
+The rule is **who owns the document**, not what markup a host uses.
+
+- **Browser-owned editors** (Gmail's compose box, plain `textarea`s, most simple
+  `contenteditable`s): the full surface, including `o`/`O` opening a real paragraph.
+- **App-owned editors** (an editor whose own model renders the DOM and re-renders over
+  anything it did not create — Google Keep is the one we measured): **text-only**. Motions,
+  insert typing, `x`/`dw`/`ciw` inside a block, undo/redo and `:` all work; `o`/`O` and
+  commands that would cross a block boundary are not guaranteed, because the host's renderer
+  decides what survives. Measured 2026-11-30: our paragraph gets padded with a second
+  placeholder `<br>` ~150 ms later, and no event we can send changes that.
+
+Full rationale and the four measurements: `docs/DECISIONS.md` § "Host capability:
+browser-owned vs app-owned editing". Scope is decided before features — see
+[Contributing](#contributing--and-why-the-scope-is-decided-first).
+
 ### Installing it in a browser
 
 From the store: [jsbarevi — vi keys in any text field](https://chromewebstore.google.com/detail/jsbarevi-%E2%80%94-vi-keys-in-any/kjkagomcgiagbieohmbapadgjojcpmea).

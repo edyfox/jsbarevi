@@ -592,6 +592,56 @@ the jsbarevi payload is the engine: the Agent window gets the same sibling-scrip
 workbench gets, and a Cursor update can no longer break the patch by renaming a hashed
 asset.
 
+## Host capability: browser-owned vs app-owned editing (2026-11-30)
+
+Decided with Edward after Google Keep and Gmail behaved in opposite ways on the same code.
+
+**The distinction is who owns the document, not what markup it uses.**
+
+| | browser-owned (Gmail compose) | app-owned (Google Keep) |
+|---|---|---|
+| the truth | Chrome's editing pipeline | the app's model, which renders the DOM |
+| our `execCommand` edit | *is* the document | is patched or re-rendered away |
+| native Enter | normal | normal — because the MODEL made it |
+| our paragraph | one block, done | padded with a second placeholder `<br>` ~150 ms later, with no event |
+| `dd` on that block | one line | acts on the DOM's two lines, not our buffer's one |
+
+Measured on 2026-11-30: `execCommand("insertParagraph")` leaves ONE placeholder and the host
+pads it to two within ~150 ms; dispatching the matching `beforeinput`/`input` pair changes
+nothing; a zero-width anchor inside the block does not prevent it; a **native** Enter never
+grows a second one. The host is not correcting a mistake — it is re-rendering a document it
+does not believe we edited.
+
+**Decision: we support the browser-owned path — Gmail's happy path — and structural editing
+in an app-owned document is out of scope.** Not because it is impossible, but because every
+mechanism a content script has is either refused (synthetic keys are untrusted; Keep ignores
+them or applies them in the wrong place) or overwritten on the host's next render, and a
+half-applied structural edit is worse for the user than a refusal.
+
+**Detection is behavioural, not a fingerprint.** `_noteStructureRewritten()` reuses the
+post-write verification we already run: compare the document with the buffer, and "same
+characters, different LINE COUNT" is the signature of a host that rewrote a structure it did
+not create — whitespace normalization cannot produce it. Once seen, the field is text-only
+for structural commands and `o`/`O` are refused in the field with a status line.
+
+- Still works in an app-owned host: motions, insert typing, `x` / `dw` / `ciw` inside a
+  block, undo/redo (including the restored markup), and `:` commands.
+- Refused: `o`, `O`, and any command that would cross a block boundary.
+
+Rejected alternatives, with the measurement that killed each:
+
+- **Synthetic Enter keys.** Untrusted events; Keep refuses or applies them in the wrong place
+  (2026-11-26, re-measured 2026-11-30).
+- **Reconcile on a timer or a poll.** A renderer can always win the next frame. The loop never
+  converges and the patch list grows — today's `<br>` trims and markup re-asserts are exactly
+  that, and the host padded the block anyway.
+- **A framework fingerprint** (React fibre, ProseMirror classes, …). Correlates with app
+  ownership, but Gmail's compose is a React app whose editing surface is browser-owned — the
+  fingerprint would scope out a host that works.
+
+**Non-goal, stated once:** we are not going to model another app's document. If a host's
+renderer owns the DOM, we take the text surface it allows and say so.
+
 ## Non-goals, permanently
 
 - Vim script, plugins, autocommands, `:g`/`:v`, folds, tags, sessions.
