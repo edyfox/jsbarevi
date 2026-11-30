@@ -1117,5 +1117,27 @@ console.log("\n\x1b[1mnative shortcuts: refused, delegated, or simulated\x1b[0m"
   ], ["C-v", "C-c", "C-x"]);
 }
 
+console.log("\n\x1b[1mnormal-mode keys the HOST must not perform\x1b[0m");
+{
+  // `tokenFor` hands `BS` to the engine in EVERY mode, and the adapters only call
+  // preventDefault when the engine says `handled` — so an unmapped token in normal mode
+  // is not "unhandled", it is the BROWSER doing it: normal-mode Backspace deleted a
+  // character (reported 2026-11-30). The keystroke differential cannot see this class at
+  // all (its driver only performs host typing in INSERT), so the invariant is asserted
+  // here: a token that tokenFor claims must be consumed by the engine in that mode.
+  const { tokenFor } = await import("../src/adapters/keys.js");
+  const bs = { key: "Backspace", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+  for (const mode of [Mode.NORMAL, Mode.VISUAL, Mode.VISUAL_LINE]) {
+    const token = tokenFor(bs, mode);
+    const e = mk("abcdef\n", 3);
+    e.mode = mode;
+    if (mode !== Mode.NORMAL) e.visual = { anchor: 2 };
+    const r = e.feed(token);
+    eq(`Backspace is the engine's in ${mode} (else the browser deletes)`, r.handled, true);
+    eq(`...and it moved the caret left in ${mode}`, e.cursor, 2);
+    eq(`...without changing the text in ${mode}`, e.text, "abcdef\n");
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

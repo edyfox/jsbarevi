@@ -530,6 +530,19 @@ export class Engine {
   }
 
   _resolveMotionKey(key) {
+    // `<BS>` is vim's `h`: it moves the cursor LEFT and changes nothing, in normal mode,
+    // in visual mode, and as an operator's motion (`d<BS>` deletes one character back).
+    // It used to be unmapped here, so normal mode fell through to `{handled: false}` and
+    // the BROWSER did its own Backspace — normal mode DELETED a character (reported
+    // 2026-11-30; the test driver hid it, because it only performs host typing in insert
+    // mode, so an unhandled key looked like a no-op there).
+    //
+    // One divergence from vim, deliberate and shared with `h`/`<Space>` here: vim's
+    // default `whichwrap` (`b,s`) lets `<BS>` wrap to the previous line's last character
+    // at column 1 - and `<Space>` wrap forward. This engine has no wrapping motions
+    // (`_motion`'s `" "` clamps at the end of the line, `C.left` stops at a newline), so
+    // `<BS>` stops at column 1 too, exactly like `h`.
+    if (key === "BS") return "h";
     const named = new Set([
       "h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$",
       "g0", "g$", "g^", "gj", "gk",

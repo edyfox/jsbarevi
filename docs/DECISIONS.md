@@ -21,7 +21,7 @@ A command may only be excluded for one of three reasons:
 
 | Family | Commands |
 |---|---|
-| Motions, characters/lines | `h l j k ^H ^J ^N ^P <space> + - _ ^M 0 $ ^ \|` |
+| Motions, characters/lines | `h l j k <BS> <space> + - _ 0 $ ^ \|` |
 | Motions, screen lines | `gj gk g0 g$ g^` — see the note below |
 | Motions, words | `w b e W B E` |
 | Motions, paragraphs/sentences | `{ } ( )` |
@@ -81,6 +81,21 @@ at the end of the buffer) were measured and fixed — see "Divergences: closed" 
 `docs/ENGINE.md`. The approximations that remain are the old, documented ones about `.`
 replaying an insert by diffing a snapshot, and the viewport commands needing a host that
 can report a viewport.
+
+One motion divergence is deliberate and shared: **no motion wraps a line here.** vim's
+default `'whichwrap'` is `b,s`, so `<BS>` at column 1 jumps to the last character of the
+previous line and `<Space>` at the end of a line jumps forward. This engine's `h`,
+`<Space>` and `C.left` all stop at the line boundary, so `<BS>` does too (`j<BS>` stays on
+line 2; vim moves to line 1). The rest of `<BS>` is vim's: a caret-left that deletes
+nothing, in normal mode, in both visual modes, and as an operator's motion (`d<BS>`,
+`c<BS>`) — pinned in `oracle/cases/backspace.json`, with the wrapping case marked
+`noDifferential`.
+
+Four vi tokens from that family are **not bound yet**, and the table above no longer
+claims them: `^H` is `<BS>`'s own character and is covered, but `^J` (CR), `^M` (CR),
+`^N` (`j`) and `^P` (`k`) are declined to the host — `Ctrl-J`/`Ctrl-M` in a field mean
+newline/send, and `Ctrl-N`/`Ctrl-P` are the browser's own suggestion keys in a composer.
+Binding them is a decision about which host gestures we take, not a missing line.
 
 
 ### Notable inclusions, and why

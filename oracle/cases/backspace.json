@@ -1,0 +1,68 @@
+{
+  "about": "`<BS>` in normal and visual mode is vim's `h`: it moves the caret LEFT and deletes nothing. Reported 2026-11-30 as a basic breakage — normal mode DELETED a character, because `BS` was unmapped in `_resolveMotionKey`, normal mode returned `{handled:false}`, and the BROWSER performed its own Backspace. The keystroke differential hid it: the test driver only performs host typing in INSERT mode, so an unhandled key looked like a no-op instead of a delete (the adapter-level guard for that is in test/unit.mjs, which asserts the key is HANDLED). Cases are pinned from vim 9.2 and re-checked live by test/differential.mjs. The one deliberate divergence — vim's default 'whichwrap' lets <BS> wrap to the previous line's last character at column 1 — is the last case here, marked noDifferential: this engine has no wrapping motions (`h`, `<Space>`, `C.left` all stop at the line boundary).",
+  "cases": [
+    {
+      "name": "BS is a caret-left: it moves and deletes nothing",
+      "input": "abcdef\n",
+      "keys": "ll<BS>",
+      "expect": { "text": "abcdef", "line": 1, "col": 2 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "a count walks left and clamps at column 1",
+      "input": "abcdef\n",
+      "keys": "5<BS>",
+      "expect": { "text": "abcdef", "line": 1, "col": 1 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "a count walks back from wherever the caret already is",
+      "input": "abcdef\n",
+      "keys": "lllll3<BS>",
+      "expect": { "text": "abcdef", "line": 1, "col": 3 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "as an operator's motion, d<BS> deletes the character to the left",
+      "input": "abcdef\n",
+      "keys": "llld<BS>",
+      "expect": { "text": "abdef", "line": 1, "col": 3 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "c<BS> changes the character to the left",
+      "input": "abcdef\n",
+      "keys": "llc<BS>Z<Esc>",
+      "expect": { "text": "aZcdef", "line": 1, "col": 2 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "visual: BS contracts the selection it started",
+      "input": "abcdef\n",
+      "keys": "llv<BS>d",
+      "expect": { "text": "adef", "line": 1, "col": 2 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "visual: two BS back to column 1",
+      "input": "abcdef\n",
+      "keys": "llv<BS><BS>d",
+      "expect": { "text": "def", "line": 1, "col": 1 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "a command after the BS move acts where BS left the caret",
+      "input": "abcdef\n",
+      "keys": "llll<BS>X",
+      "expect": { "text": "abdef", "line": 1, "col": 3 },
+      "engines": ["vim"]
+    },
+    {
+      "name": "BS at column 1 is a no-op like h — vim would wrap (documented divergence: no wrapping motions)",
+      "input": "abc\ndef\n",
+      "keys": "j<BS>",
+      "noDifferential": true,
+      "expect": { "text": "abc\ndef", "line": 2, "col": 1 }
+    }
+  ]
+}
