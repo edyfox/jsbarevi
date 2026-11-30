@@ -380,7 +380,18 @@ git tag -a v<version> <commit> -m "jsbarevi <version>+<commit> — published <da
 
 The tag message carries the pairing nobody can recover later: the runtime `version_name`
 (`<version>+<commit>`), which artifact was uploaded, and what changed since the previous
-tag. `v0.5.0 → 7921fc2` and `v0.6.1 → 65da41e` are the two releases so far.
+tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e` and `v0.7.0 → 41d067d` are the releases so far.
+
+| release | commit | artifact | notes |
+|---|---|---|---|
+| `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | first Store upload |
+| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | native-selection behaviour |
+| `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
+
+`v0.7.0` jumps from the published `0.6.1` over the whole 0.6.2–0.6.25 line, because none of
+those were uploaded — the tag message lists what a user actually sees. HEAD is one docs
+commit ahead of the tag, as after `v0.6.1`: a local build now stamps its own commit, which is
+expected.
 
 A GitHub Release would add a second downloadable copy of a build artifact — exactly the
 thing `dist/` is kept out of git to avoid, and the near-miss on 2026-11-23 was a carried
