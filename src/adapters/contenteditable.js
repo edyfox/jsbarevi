@@ -436,7 +436,16 @@ export class ContenteditableAdapter {
     }
     this.engine.enterVisualFromHost(anchor, head);
     this._lastText = getFlatText(this.el);
+    // Entering visual is a READ of the host's selection. `_commit()` below is a WRITE, and
+    // it only earns its place if the engine's text and the document actually disagree — if
+    // they differ by a block boundary, that write is an edit nobody asked for, and in
+    // Google Keep it is the only candidate for a line that merges at SELECT time (trace
+    // shows the block count dropping before <delete> is ever pressed, 2026-11-30).
+    traceState("visual-from-host", { blocks: this.el.children.length,
+      domLen: getFlatText(this.el).length, engineLen: this.engine.hostText.length,
+      same: getFlatText(this.el) === this.engine.hostText });
     this._commit();
+    traceState("visual-committed", { blocks: this.el.children.length, len: getFlatText(this.el).length });
     this._emitMode();
   }
 
