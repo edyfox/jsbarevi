@@ -491,6 +491,39 @@ export function insertParagraphAt(el, offset) {
 }
 
 /**
+ * Insert text that may contain line breaks, as REAL paragraphs on a block host.
+ *
+ * `execCommand("insertText", "\n")` inserts a line-break CHARACTER. On a host whose lines
+ * are blocks (`<p>`, `<div>`) that is not the same thing — measured 2026-11-30: `o` created
+ * TWO lines and left the caret on the first, because a character newline inside a block is
+ * a soft break whose block/placeholder the host then normalizes. `insertParagraph` is the
+ * host's own "new line here" command, and it leaves the caret in the new block.
+ *
+ * A FLAT host (one run, lines separated by `<br>`) is the opposite case: there a "\n" IS
+ * the line break, and splitting into paragraphs would be wrong. `getBlocks` tells the two
+ * apart — it returns `[el]` when the content is flat.
+ */
+export function insertWithBreaks(el, offset, text) {
+  if (!text.includes("\n")) return insertTextAt(el, offset, text);
+  const blocks = getBlocks(el);
+  const blockShaped = !(blocks.length === 1 && blocks[0] === el);
+  if (!blockShaped) return insertTextAt(el, offset, text);
+  let at = offset;
+  const parts = text.split("\n");
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      if (!insertParagraphAt(el, at)) return false;
+      at += 1;
+    }
+    if (parts[i]) {
+      if (!insertTextAt(el, at, parts[i])) return false;
+      at += parts[i].length;
+    }
+  }
+  return true;
+}
+
+/**
  * Flat spans of UNBREAKABLE elements (a mention chip, an image).
  *
  * They matter because `execCommand` normalizes a selection that ends inside one: given

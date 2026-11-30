@@ -26,7 +26,7 @@ import { tokenFor, shiftMotionFor } from "./keys.js";
 import { modeToReturn, applyReturnedMode } from "./focus-mode.js";
 import {
   getFlatText, flatOffsetAt, flatOffsetFromSelection, setCursorAt, projectRange,
-  deleteRange, deleteBackwardAt, backspaceViaKey, insertTextAt, caretRect, rangeRects, snapRange, snapInsert,
+  deleteRange, deleteBackwardAt, backspaceViaKey, insertTextAt, insertWithBreaks, caretRect, rangeRects, snapRange, snapInsert,
 } from "./contenteditable-dom.js";
 
 /**
@@ -839,9 +839,9 @@ export class ContenteditableAdapter {
         // whole mention, because that is the only thing the host can do.
         const range = snapRange(this.el, from, to);
         ok = deleteRange(this.el, range.from, range.to);
-        if (ok && insert) ok = insertTextAt(this.el, snapInsert(this.el, range.from), insert);
+        if (ok && insert) ok = insertWithBreaks(this.el, snapInsert(this.el, range.from), insert);
       } else if (insert) {
-        ok = insertTextAt(this.el, snapInsert(this.el, from), insert);
+        ok = insertWithBreaks(this.el, snapInsert(this.el, from), insert);
       }
     } finally {
       this._typing = false;
@@ -1071,7 +1071,7 @@ export class ContenteditableAdapter {
           continue;
         }
         if (insert) {
-          if (!insertTextAt(this.el, snapInsert(this.el, from), insert)) break;
+          if (!insertWithBreaks(this.el, snapInsert(this.el, from), insert)) break;
           changed = true;
           await new Promise((resolve) => setTimeout(resolve, 0));
           continue;

@@ -304,6 +304,18 @@ const SILENT_DELETE_HOST = `<!doctype html>
     sel.addRange(r);
     document.dispatchEvent(new Event("selectionchange"));
   };
+  // The selection that leaves the LAST character of the line behind ("alph" of "alpha"):
+  // reported 2026-11-30 as "I get all the text back except the last character outside the
+  // selection" — an off-by-one at the range boundary, not a block-structure problem.
+  window.selectAlphaNoLast = () => {
+    const r = document.createRange();
+    r.setStart(editor.firstChild.firstChild, 0);
+    r.setEnd(editor.firstChild.firstChild, 4);   // "alph"
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event("selectionchange"));
+  };
   window.ready = true;
 </script>`;
 
@@ -981,6 +993,31 @@ async function main() {
       try { silentPage.close(); } catch { /* ignore */ }
     }
 
+    // ---- a partial line: the selection leaves the last character behind ----
+    // Reported 2026-11-30: "if I drag-select the first line excluding the last character,
+    // then delete, esc, undo — everything comes back except the character that was OUTSIDE
+    // the selection." That is an off-by-one at the range boundary, and it has nothing to do
+    // with block structure, so it must reproduce here.
+    {
+      const partPage = await openPage(chromePort, `http://127.0.0.1:${port}/silent`);
+      await waitFor(partPage, "!!window.ready", 10000);
+      await evaluate(partPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(partPage, "window.selectAlphaNoLast()");
+      await sleep(120);
+      await sendKey(partPage, "Delete");
+      await sleep(300);
+      check("a partial delete leaves the untouched tail in place",
+        await evaluate(partPage, "window.flat()"), "a\nbeta gamma\ndelta");
+      await typeKeys(partPage, "<Escape>");
+      await sleep(120);
+      await typeKeys(partPage, "u");
+      await sleep(400);
+      check("...and the undo puts the WHOLE line back, tail character included",
+        await evaluate(partPage, "window.flat()"), "alpha\nbeta gamma\ndelta");
+      try { partPage.close(); } catch { /* ignore */ }
+    }
+
     // ---- a host that only accepts edits through its own key pipeline ------
     {
       const keysPage = await openPage(chromePort, `http://127.0.0.1:${port}/keysonly`);
@@ -1101,11 +1138,53 @@ async function main() {
       try { revertPage.close(); } catch { /* ignore */ }
     }
 
+    // ---- o / O: a new line is a PARAGRAPH, not a character ----
+    // Reported 2026-11-30 in Google Keep: `o` opened TWO lines and left the caret where it
+    // was. The DOM said why — one new block whose run held "<br><br>", because the line was
+    // sent as execCommand("insertText", "\n"), a character newline in a host whose lines are
+    // blocks. Keep's own Enter produces exactly one block, so a paragraph is what we must
+    // ask for (`insertWithBreaks` -> insertParagraphAt).
+    {
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/keep-join`);
+      await waitFor(oPage, "!!window.ready", 10000);
+      await evaluate(oPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(oPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(oPage, "0");
+      await typeKeys(oPage, "o");
+      await sleep(250);
+      check("o opens exactly one new line", await evaluate(oPage, "window.flat()"), "alpha\n\nbeta gamma\ndelta");
+      check("...as one real block, not two breaks inside a run",
+        await evaluate(oPage, `document.getElementById("editor").children.length`), 4);
+      check("...with the caret on the new line", await evaluate(oPage, "window.handle.engine.cursor"), 6);
+      await typeKeys(oPage, "X");
+      await sleep(150);
+      check("...and typing lands on that new line", await evaluate(oPage, "window.flat()"), "alpha\nX\nbeta gamma\ndelta");
+      try { oPage.close(); } catch { /* ignore */ }
+    }
+    {
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/keep-join`);
+      await waitFor(oPage, "!!window.ready", 10000);
+      await evaluate(oPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(oPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(oPage, "0");
+      await typeKeys(oPage, "O");
+      await sleep(250);
+      check("O opens exactly one new line above", await evaluate(oPage, "window.flat()"), "\nalpha\nbeta gamma\ndelta");
+      check("...as one real block", await evaluate(oPage, `document.getElementById("editor").children.length`), 4);
+      check("...with the caret on it", await evaluate(oPage, "window.handle.engine.cursor"), 0);
+      try { oPage.close(); } catch { /* ignore */ }
+    }
+
   } finally {
     try { page?.close(); } catch { /* ignore */ }
     child.kill("SIGKILL");
     server.close();
   }
+
   console.log(`\n  ${fail === 0 ? "\x1b[32m" : "\x1b[31m"}${pass} passed, ${fail} failed\x1b[0m`);
   process.exit(fail === 0 ? 0 : 1);
 }
