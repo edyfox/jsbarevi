@@ -31,7 +31,16 @@ const DEFAULTS = {
 // <input type> values that carry text and therefore have a selection model.
 // Everything else (number, date, color, file, range, checkbox, password) either has
 // no selection API at all or is none of our business.
-const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "tel", "email"]);
+// <input type> values that carry text AND support the selection API, which is what the
+// textarea adapter drives (`selectionStart`, `setSelectionRange`).
+//
+// `email` is NOT one of them, and that is not a judgement call: the HTML spec excludes it
+// (Chrome throws `InvalidStateError: the input element's type ('email') does not support
+// selection`) while `url` and `tel` do support it. Attaching there threw on EVERY caret
+// write, which is what filled Chrome's error log for this extension on 2026-11-30
+// (measured on Cursor's sign-in page). An exception inside the attach path also takes the
+// rest of that page's setup with it, so "no vi in one email field" is the cheap outcome.
+const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "tel"]);
 
 let settings = { ...DEFAULTS };
 let suspended = false;

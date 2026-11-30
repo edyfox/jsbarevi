@@ -57,6 +57,8 @@ zeta eta theta</textarea>
 <input id="search" type="text" value="find me">
 <input id="secret" type="password" value="hunter2">
 <input id="plain" type="number" value="42">
+<input id="mail" type="email" value="someone@example.com">
+<input id="site" type="url" value="https://example.com/">
 <div data-jsbarevi="off"><textarea id="optedout">leave me alone</textarea></div>
 <div id="ce-wrapper"><div id="ce" contenteditable="true" role="textbox" aria-label="composer">editable prose</div></div>
 <button id="elsewhere">elsewhere</button>
@@ -287,6 +289,15 @@ async function main() {
     }
     check("password field never attaches", await evaluate(page, "document.getElementById('secret').hasAttribute('data-jsbarevi-active')"), false);
     check("number field never attaches", await evaluate(page, "document.getElementById('plain').hasAttribute('data-jsbarevi-active')"), false);
+    // `email` has no selection API: attaching threw `InvalidStateError` on every caret write
+    // (Chrome's error log for this extension, 2026-11-30, Cursor's sign-in page). A `url`
+    // field DOES support it, so the rule is the selection API, not "looks like a text box".
+    await evaluate(page, "document.getElementById('mail').focus()");
+    await sleep(200);
+    check("email field never attaches (no selection API)", await evaluate(page, "document.getElementById('mail').hasAttribute('data-jsbarevi-active')"), false);
+    await evaluate(page, "document.getElementById('site').focus()");
+    await sleep(200);
+    check("url field attaches (it does support selection)", await evaluate(page, "document.getElementById('site').hasAttribute('data-jsbarevi-active')"), true);
     check("data-jsbarevi=off is honoured", await evaluate(page, "document.getElementById('optedout').hasAttribute('data-jsbarevi-active')"), false);
     await evaluate(page, "document.getElementById('ce').focus()");
     check("a contenteditable composer IS claimed", !!(await waitFor(page, "document.getElementById('ce').hasAttribute('data-jsbarevi-active')", 3000)), true);
