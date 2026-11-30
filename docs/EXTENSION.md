@@ -391,6 +391,12 @@ It refuses to pass unless all of these hold:
 `npm run release:check -- --fast` skips step 3 for a re-run after a docs-only change. It
 never skips step 5.
 
+**`npm run store:version`** answers the other half: *what is the Store actually serving?* It asks
+Google's update service — the endpoint every Chrome install polls — for the published package and
+reads `manifest.json` / `build.json` out of the CRX, printing the version and its sha256. No human
+has to read a Store page (which is a JS app and redirects). Run it after the review clears, and the
+release row above gets its **LIVE** status from that output, not from the upload confirmation.
+
 **Then the smoke list — a machine cannot log into these hosts.** Five minutes, in this order,
 on the build you are about to upload:
 
@@ -423,7 +429,7 @@ tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e` and `v0.7.0 → 41d067d` are the
 |---|---|---|---|---|
 | `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
 | `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
-| `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | uploaded 2026-11-30, **awaiting review** | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
+| `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | **✅ LIVE since 2026-11-30** — verified by `npm run store:version` (live CRX reports `0.7.0+41d067d`, sha256 `c757a88c…`) | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
 
 **The status column is not decoration.** A release that turns out to be broken gets its row
 marked *in the same commit that fixes it* — that is the record a user, a future session or a

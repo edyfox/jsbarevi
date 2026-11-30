@@ -31,7 +31,8 @@
     "coverage": "node tools/coverage.mjs",
     "webview:payload": "node tools/webview-payload.mjs --print-install",
     "test:webview": "node test/webview-payload.mjs",
-    "release:check": "node tools/release-check.mjs"
+    "release:check": "node tools/release-check.mjs",
+    "store:version": "node tools/store-version.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
