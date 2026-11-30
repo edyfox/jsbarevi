@@ -434,18 +434,21 @@ export class ContenteditableAdapter {
     if (this.engine.mode !== Mode.VISUAL && this.engine.mode !== Mode.VISUAL_LINE) {
       this._selectionReturn = this.engine.mode === Mode.INSERT ? Mode.INSERT : Mode.NORMAL;
     }
+    // Adopting a selection is a READ. The write below used to be unconditional, and an
+    // engine buffer that had drifted SHORT of the document (it did: 34 chars against the
+    // document's 42, measured 2026-11-30 in Google Keep) then DELETED the difference — the
+    // user drag-selected a line and eight characters of their note disappeared. The
+    // document is the authority (`_commitBody` already says so): adopt its text FIRST, so
+    // the offsets below index the same string, then take the selection. Never write here.
+    const dom = getFlatText(this.el);
+    if (dom !== this.engine.hostText) {
+      traceState("visual-adopted-text", { blocks: this.el.children.length, domLen: dom.length, engineLen: this.engine.hostText.length });
+      this.engine.setText(fromField(dom), Math.min(sel.focus, dom.length));
+    }
     this.engine.enterVisualFromHost(anchor, head);
-    this._lastText = getFlatText(this.el);
-    // Entering visual is a READ of the host's selection. `_commit()` below is a WRITE, and
-    // it only earns its place if the engine's text and the document actually disagree — if
-    // they differ by a block boundary, that write is an edit nobody asked for, and in
-    // Google Keep it is the only candidate for a line that merges at SELECT time (trace
-    // shows the block count dropping before <delete> is ever pressed, 2026-11-30).
-    traceState("visual-from-host", { blocks: this.el.children.length,
-      domLen: getFlatText(this.el).length, engineLen: this.engine.hostText.length,
-      same: getFlatText(this.el) === this.engine.hostText });
-    this._commit();
-    traceState("visual-committed", { blocks: this.el.children.length, len: getFlatText(this.el).length });
+    this._lastText = dom;
+    this._project();
+    this._updateCaret();
     this._emitMode();
   }
 
