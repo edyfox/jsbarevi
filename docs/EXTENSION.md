@@ -396,7 +396,7 @@ on the build you are about to upload:
 
 | # | where | do | expect |
 |---|---|---|---|
-| 1 | any plain `<textarea>` | `Esc`, then `x` | the character under the cursor goes, badge reads `NORMAL` |
+| 1 | any plain `<textarea>` | `Esc`, then `x` | the character under the cursor goes, badge reads `NORMAL`. **Do this one first** — 0.6.1 shipped with Escape never reaching NORMAL, which made the extension inert, and this row catches that in one second |
 | 2 | same field, `Esc` | press `Backspace` | cursor steps LEFT, nothing is deleted (the 0.7.0 rule) |
 | 3 | Gmail compose, three lines | `Esc`, `0`, `o` | exactly ONE new line, caret on it; `i` types there |
 | 4 | Gmail, same note | `<delete>` a line, `Esc`, `u` | the line comes back with its break |
@@ -422,7 +422,7 @@ tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e` and `v0.7.0 → 41d067d` are the
 | release | commit | artifact | status | notes |
 |---|---|---|---|---|
 | `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
-| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour. It sat in the Store for weeks with no record saying so; the release gate (§ "Before you upload") exists because of it |
+| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
 | `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | uploaded 2026-11-30, **awaiting review** | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
 
 **The status column is not decoration.** A release that turns out to be broken gets its row
