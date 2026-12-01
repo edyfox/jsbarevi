@@ -368,6 +368,18 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**The CARET comes back too (2026-12-01).** "The way it was left" is the mode *and* the
+cursor. When focus returns after a key-driven focus loss, Chromium picks the caret itself —
+and a framework composer that re-renders while blurred has no selection left for the browser
+to restore, so the caret lands at **offset 0**. The adapter adopted that as the user's own
+caret, which made Escape behave like `0` rather than like doing nothing: `h` could not move
+off column 0 and `x` deleted the first character of the prompt (OpenCode's web composer,
+reported from the field). The guard now tells the adapter it is handing the field back
+(`reclaimFocus`), which ignores the echo of the browser's own caret write and re-projects the
+engine's. Pinned by `test/extension-e2e.mjs` → "the reclaim leaves the caret where the user
+left it", on a fixture that re-renders on the way out; that check fails without the fix
+(verified: 64 passed / 1 failed with the call removed).
+
 ## Shift-modified caret keys belong to the host
 
 Decided 2026-11-23 (documenting behaviour that has shipped since the mouse work — and

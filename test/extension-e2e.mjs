@@ -102,6 +102,24 @@ const AUTOFOCUS_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>
 <script>document.getElementById('auto').focus();</script>
 </body></html>`;
 
+// A framework-shaped composer: on Escape the app hands focus to its own chrome AND redraws
+// the editable from state. Both halves are the report — the redraw replaces the text NODE,
+// so when the guard claims focus back the browser has no selection to restore and the caret
+// sits at offset 0 (measured in OpenCode's web composer, 2026-12-01).
+const RERENDER_ON_BLUR_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>reclaim</title></head>
+<body>
+<div id="wrap"><div id="ce" contenteditable="true" role="textbox" aria-label="composer">editable prose</div></div>
+<button id="away">away</button>
+<script>
+  const ce = document.getElementById('ce');
+  ce.addEventListener('keyup', (e) => {
+    if (e.key !== 'Escape') return;
+    document.getElementById('away').focus();
+    setTimeout(() => { ce.innerHTML = ce.innerHTML; }, 0);   // a re-render: new text node
+  });
+</script>
+</body></html>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
@@ -117,6 +135,11 @@ function serve() {
           res.end(`[from the real editor] ${body.toUpperCase()}`);
         }, 1200);
       });
+      return;
+    }
+    if (url === "/reclaim") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(RERENDER_ON_BLUR_PAGE);
       return;
     }
     if (url === "/autofocus") {
@@ -378,6 +401,43 @@ async function main() {
       await sleep(140);
     }
     check("the guard still reclaims after repeated thefts", await evaluate(page, "document.activeElement.id"), "ce");
+
+    // ---- a reclaim must not move the CURSOR ------------------------------
+    // Every case above proves the guard gets focus BACK. None proved the caret came back
+    // with it, and that is the whole of the OpenCode report (2026-12-01): Escape blurred the
+    // composer, the guard reclaimed it, Chromium parked the caret at offset 0, and the engine
+    // adopted that as the user's caret — `x` deleted the FIRST character of the prompt.
+    //
+    // The re-render is what makes it reproducible: a framework composer redraws itself from
+    // state on the way out, which replaces the text NODE, so the browser has no selection to
+    // restore and the caret really does land at 0. Focus alone is half of "the field comes
+    // back the way it was left".
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${port}/reclaim` });
+    await waitFor(page, "!!document.getElementById('ce') && document.readyState === 'complete'", 8000);
+    await evaluate(page, "document.getElementById('ce').focus()");
+    check("the re-rendering composer attaches",
+      await waitFor(page, "document.getElementById('ce').hasAttribute('data-jsbarevi-active')", 3000), true);
+    await typeKeys(page, "<Esc>");
+    await sleep(250);
+    check("a reclaim after a re-render keeps focus", await evaluate(page, "document.activeElement.id"), "ce");
+    check("and it is NORMAL, as the user left it", await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "NORMAL");
+    await typeKeys(page, "$");
+    await typeKeys(page, "h");
+    await typeKeys(page, "h");
+    await typeKeys(page, "<Esc>");            // the host steals + re-renders again
+    await sleep(250);
+    const caret = await evaluate(page, `(() => {
+      const ce = document.getElementById('ce');
+      const s = window.getSelection();
+      const r = s.getRangeAt(0);
+      const p = r.cloneRange();
+      p.selectNodeContents(ce);
+      p.setEnd(r.startContainer, r.startOffset);
+      return { at: p.toString().length, len: ce.textContent.length, focused: document.activeElement === ce };
+    })()`);
+    check("the reclaim leaves the caret where the user left it", caret.at, caret.len - 3);
+    // Back to the main fixture: the per-site switch below asserts on its fields.
+    await goto(page, port, "after-reclaim");
 
     // ---- per-site switch --------------------------------------------------
     await setSettings(worker, { disabledHosts: ["127.0.0.1"] });

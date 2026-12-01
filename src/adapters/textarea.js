@@ -67,6 +67,9 @@ export class TextareaAdapter {
     // tell our own write from the user moving the caret, so we record what we asked for
     // and ignore the echo. A RANGE in visual mode, a caret everywhere else.
     this._expectedSel = null;
+    // Set while a focus reclaim (content.js `guardEscape`) settles: the browser's own
+    // caret write on the way back in is a default, not a gesture — see reclaimFocus().
+    this._ignoreSelectionUntil = 0;
     // Projection health. A host that keeps clearing the range gets it put back, and after
     // a bounded number of attempts in a short window this field falls back to painting the
     // selection itself — the behaviour from before the projection existed.
@@ -355,6 +358,7 @@ export class TextareaAdapter {
    */
   _onSelectionChange() {
     if (document.activeElement !== this.el) return;
+    if (Date.now() < this._ignoreSelectionUntil) return;
     if (this.engine.prompt) return;
     const start = this.el.selectionStart ?? 0;
     const end = this.el.selectionEnd ?? start;
@@ -609,6 +613,29 @@ export class TextareaAdapter {
     if (this.el.selectionStart === from && this.el.selectionEnd === to && this.el.selectionDirection === dir) return;
     // A range that ends at the buffer's own terminator has nothing after it in the host.
     this.el.setSelectionRange(from, to, dir);
+  }
+
+  /**
+   * The content script is handing focus back after a key-driven focus loss (a host that
+   * moves focus away on Escape — see `guardEscape` in content.js).
+   *
+   * Re-focusing a field can move its caret, and that move is the browser's default rather
+   * than the user's gesture. Adopting it put the engine's cursor at column 0 in OpenCode's
+   * web composer (measured 2026-12-01): Escape blurred the composer, the guard reclaimed
+   * it, `selectionchange(0)` followed, and the next command acted on column 0. The mode is
+   * already restored on focus (`focus-mode.js`); this restores the caret with it.
+   */
+  reclaimFocus() {
+    this._ignoreSelectionUntil = Date.now() + 150;
+    const restore = () => {
+      if (document.activeElement !== this.el) return;
+      if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) return;
+      this._ignoreSelectionUntil = Date.now() + 80;
+      this._project();
+      this._updateCaret();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
+    else restore();
   }
 
   _emitMode() {

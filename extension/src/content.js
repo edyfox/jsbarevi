@@ -236,6 +236,11 @@ function guardEscape(el, handle) {
       escapeAttemptAt = Date.now();
       trace(`focus reclaimed from ${nameOf(cur)} (attempt ${escapeAttempts})`);
       el.focus({ preventScroll: true });
+      // Focus alone is only half of "the field comes back the way it was left": the
+      // browser parks the caret wherever it likes on the way in, and adopting that put the
+      // engine's cursor at column 0 in OpenCode's web composer (measured 2026-12-01).
+      // The adapter puts OUR caret back, and ignores the echo of the browser's own write.
+      try { handle.adapter?.reclaimFocus?.(); } catch { /* the host may have torn the field down */ }
     });
   };
   const onFocus = () => { escapeAttempts = 0; };

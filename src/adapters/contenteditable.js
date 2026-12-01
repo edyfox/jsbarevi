@@ -628,6 +628,36 @@ export class ContenteditableAdapter {
     this._emitMode();
   }
 
+  /**
+   * The host took focus away without a pointer press, and the content script's focus guard
+   * is about to hand the field back (`guardEscape` in content.js: a key-driven focus loss
+   * is an Escape).
+   *
+   * Chromium parks the caret at the START of a contenteditable when it is focused again.
+   * That is the browser's default, not a gesture, and this adapter was adopting it: the
+   * engine's cursor jumped to column 0 (measured 2026-12-01 in OpenCode's web composer —
+   * Escape blurred the composer, the guard reclaimed it, `selectionchange(0)` followed, and
+   * `x` then deleted the FIRST character of the prompt, `h` could not move off it, and the
+   * block sat at the beginning of the line). `focus-mode.js` already says the field comes
+   * back the way it was left — the caret is part of "the way it was left", which is the
+   * half that was missing.
+   */
+  reclaimFocus() {
+    // Swallow the echo of the browser's own caret write. 150 ms is the window this adapter
+    // already uses after a host edit, and the measured echo lands within ~25 ms of FOCUS.
+    this._ignoreSelectionUntil = Date.now() + 150;
+    const restore = () => {
+      if (document.activeElement !== this.el) return;
+      // INSERT owns the caret in the host; there is nothing of ours to put back.
+      if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) return;
+      this._ignoreSelectionUntil = Date.now() + 80;
+      this._project();
+      this._updateCaret();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
+    else restore();
+  }
+
   // -------------------------------------------------------------------------
   // keys
   // -------------------------------------------------------------------------
