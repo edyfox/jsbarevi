@@ -410,6 +410,7 @@ on the build you are about to upload:
 | 6 | Cursor composer | `Esc`, `dw`, `u` | word gone, then restored |
 | 7 | Lark composer | motions, insert, `:q` | works; destructive commands refused with a message (scoped seam) |
 | 8 | DevTools on any page | read `document.documentElement.dataset.jsbareviBuild` | equals the released `version_name` (e.g. `0.7.0+41d067d`) — this is how you prove the Store is serving the build you tested |
+| 9 | OpenCode web composer | type a sentence, `Esc`, `h`, `Esc` | the block does **not** move on the last `Esc`; then `x` deletes the character it is sitting on, not the first one in the prompt (the 0.7.1 rule — the host steals focus on Escape and the guard takes it back, which used to hand the browser the caret position) |
 
 If a row fails, do not upload: the fix belongs in the code and the gate, not in the release notes.
 
