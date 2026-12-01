@@ -424,13 +424,15 @@ git tag -a v<version> <commit> -m "jsbarevi <version>+<commit> — published <da
 
 The tag message carries the pairing nobody can recover later: the runtime `version_name`
 (`<version>+<commit>`), which artifact was uploaded, and what changed since the previous
-tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e` and `v0.7.0 → 41d067d` are the releases so far.
+tag. `v0.5.0 → 7921fc2`, `v0.6.1 → 65da41e`, `v0.7.0 → 41d067d` and `v0.7.1 → db93e83` are the
+releases so far.
 
 | release | commit | artifact | status | notes |
 |---|---|---|---|---|
 | `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
 | `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
 | `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | **✅ LIVE since 2026-11-30** — verified by `npm run store:version` (live CRX reports `0.7.0+41d067d`, sha256 `c757a88c…`) | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
+| `v0.7.1` | `db93e83` | `jsbarevi-0.7.1.zip` — 81,924 B, sha256 `1a29d003…8e2a9c` | **⏳ uploaded 2026-12-01, in Store review** — the row flips to LIVE only when `npm run store:version` reads `0.7.1+db93e83` out of the published CRX | Escape no longer sends the cursor to column 0 in a composer that re-renders while blurred (OpenCode web). The focus guard now hands back the caret with the focus. Gate: all seven steps passed, including the extracted zip in Chrome |
 
 **The status column is not decoration.** A release that turns out to be broken gets its row
 marked *in the same commit that fixes it* — that is the record a user, a future session or a
