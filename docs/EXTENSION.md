@@ -432,7 +432,16 @@ releases so far.
 | `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
 | `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
 | `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | **✅ LIVE since 2026-11-30** — verified by `npm run store:version` (live CRX reports `0.7.0+41d067d`, sha256 `c757a88c…`) | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
-| `v0.7.1` | `db93e83` | `jsbarevi-0.7.1.zip` — 81,924 B, sha256 `1a29d003…8e2a9c` | **⏳ uploaded 2026-12-01, in Store review** — the row flips to LIVE only when `npm run store:version` reads `0.7.1+db93e83` out of the published CRX | Escape no longer sends the cursor to column 0 in a composer that re-renders while blurred (OpenCode web). The focus guard now hands back the caret with the focus. Gate: all seven steps passed, including the extracted zip in Chrome |
+| `v0.7.1` | `db93e83` | `jsbarevi-0.7.1.zip` — 81,924 B, sha256 `1a29d003…8e2a9c` | **⏳ uploaded 2026-12-01, in Store review — our side is CLOSED.** The flip is not a thing anyone waits on: `_local/bin/jsbarevi-store-check` polls the published CRX every 6 h and, on `0.7.1+db93e83`, writes `_local/state/jsbarevi/release-0.7.1_db93e83-live.md` and sends one Lark ping. The row itself still flips by hand, from that record | Escape no longer sends the cursor to column 0 in a composer that re-renders while blurred (OpenCode web). The focus guard now hands back the caret with the focus. Gate: all seven steps passed, including the extracted zip in Chrome |
+
+**The wait is automated (2026-12-01).** A Store review is the one part of a release nobody
+here controls, and waiting on it by hand is how a release gets *forgotten* — the 0.6.1
+lesson. `_local/bin/jsbarevi-store-check` asks the Store's own update service what it serves
+(the published CRX, not the dashboard, and not the upload confirmation). While it still sees
+the older build it prints one line and exits 0, so it is safe on a schedule; when it sees the
+uploaded `version_name` it writes the release record into `_local/state/jsbarevi/` and sends
+one Lark ping. The docs row is then flipped by hand from that record, so the table still only
+ever says LIVE because a person read the CRX identity.
 
 **The status column is not decoration.** A release that turns out to be broken gets its row
 marked *in the same commit that fixes it* — that is the record a user, a future session or a
