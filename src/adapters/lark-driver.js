@@ -705,15 +705,19 @@ export const larkDriver = {
       const table = markerTable(zone, raw);
       const before = table.visible;
       const want = before.slice(0, offset) + "\n" + before.slice(offset);
-      // THE HOST'S OWN BREAK: insertEnter() + insertLineMarker(attrs), not a text newline.
+      // The same point in the HOST's coordinates, for the raw verdict (a marked line is one longer).
       const hostFrom = table.markers > 0 ? hostOffsetOf(table, offset) : offset;
-      const attrs = lineAttrsAt(zone, hostFrom);
-      const made = applyStructuralBreak(zone, hostFrom, 0, attrs);
-      if (!made.ok) {
-        reportBreak({ fixed: "no-structural-api", offset, tried: made.tried });
-        return false;
-      }
-      const ok = true;
+      // A BREAK IS A NEWLINE THROUGH `insertData`, and that IS structural in this editor (measured:
+      // a "\n" through the host's changeset produced three real DOM line blocks). The host's own
+      // Return handler builds `insertEnter() + insertLineMarker(attrs)`, which needs a class this
+      // build does not expose; a delta built from a live instance applies the content but does NOT
+      // trigger the repaint, so the model ran ahead of the screen and every later gesture saw a
+      // disagreement (live, 2026-12-12 00:39: model "aaa\n\nbbb\n\nccc\n", dom "aaa\n\nbbb\nccc").
+      //
+      // Going through `insertData` keeps the ONE property that matters: the same pipeline as every
+      // other edit, so the host repaints what we wrote.
+      const ok = applyRange(el, offset, offset, "\n");
+      if (!ok) { reportBreak({ fixed: "refused", offset }); return false; }
       const zoneNow = zoneOf(el);
       const rawNow = zoneNow ? modelTextOf(zoneNow) : null;
       const after = zoneNow && rawNow !== null ? markerTable(zoneNow, rawNow).visible : null;
@@ -760,84 +764,17 @@ export const larkDriver = {
   rangeRects: (el, from, to, opts) => dom.rangeRects(el, from, to, opts),
 };
 
-/**
- * A paragraph break, built the way the HOST builds it.
- *
- * Read out of `messenger.asar` (the editor's own input handler):
- *
- *   retain(start).delete(len).insertEnter().insertLineMarker(lineAttributes).apply()
- *
- * `insertEnter()` is a STRUCTURAL break and `insertLineMarker()` copies the line's attributes onto
- * the new line. `insertData(text)` can express neither, which is why every break this project has
- * ever made produced a line the host would not have made - and why a text newline is not a
- * substitute for it.
- *
- * The class that builds it is resolved at runtime, in order, because which route is exposed is a
- * property of the build rather than something worth guessing: the module registry the host itself
- * uses for `Range`, then a live delta instance's constructor. Each candidate is validated by
- * having retain + delete + insertEnter, then tried. First one that applies, wins; the route that
- * worked is reported so the next diagnosis has a fact.
- */
-function structuralCandidates(zone) {
-  const out = [];
-  const wanted = (proto) => !!proto
-    && typeof proto.retain === "function"
-    && typeof proto.delete === "function"
-    && typeof proto.insertEnter === "function";
-  try {
-    const mc = zone.host.editor && zone.host.editor.modulesContainer;
-    if (mc) {
-      const keys = typeof mc.keys === "function" ? [...mc.keys()] : Object.keys(mc);
-      for (const key of keys) {
-        let Ctor = null;
-        try { Ctor = typeof mc.get === "function" ? mc.get(key) : mc[key]; } catch { Ctor = null; }
-        if (Ctor && wanted(Ctor.prototype)) out.push({ from: "modules:" + String(key).slice(0, 12), Ctor });
-      }
-    }
-  } catch { /* the registry is optional */ }
-  try {
-    const line = zone.state.getLine(0);
-    const delta = line && typeof line._getDelta === "function" ? line._getDelta() : null;
-    const Ctor = delta && delta.constructor;
-    if (Ctor && wanted(Ctor.prototype)) out.push({ from: "delta-ctor", Ctor });
-  } catch { /* optional */ }
-  return out;
-}
-
-/** The line attributes the host would copy onto the new line (`getLineAttributes().toMap()`). */
-function lineAttrsAt(zone, hostOffset) {
-  try {
-    let point = null;
-    try { point = zone.state.offsetToPoint(hostOffset); } catch { point = null; }
-    const index = point && typeof point.line === "number" ? point.line : 0;
-    const line = zone.state.getLine(index);
-    if (!line || typeof line.getLineAttributes !== "function") return null;
-    const attrs = line.getLineAttributes();
-    return attrs && typeof attrs.toMap === "function" ? attrs.toMap() : (attrs || null);
-  } catch { return null; }
-}
-
-/** Apply one structural break in the model. Returns `{ok, via}`. */
-function applyStructuralBreak(zone, hostOffset, hostLen, attrs) {
-  const candidates = structuralCandidates(zone);
-  for (const cand of candidates) {
-    try {
-      const cs = new cand.Ctor({ zoneId: zone.zoneId });
-      cs.retain(hostOffset);
-      if (hostLen) cs.delete(hostLen);
-      cs.insertEnter();
-      // ONLY when there is something to copy. `insertLineMarker({})` is not a no-op on every class
-      // that has the method: the live run showed it inserting a literal marker character on each new
-      // line ("aaa\n*bbb\n*\n*ccc"), which then reads as text and refuses every later edit.
-      if (attrs && typeof cs.insertLineMarker === "function" && Object.keys(attrs).length > 0) {
-        cs.insertLineMarker(attrs);
-      }
-      zone.host.getContentState().apply(cs);
-      return { ok: true, via: cand.from };
-    } catch { /* try the next route */ }
-  }
-  return { ok: false, via: null, tried: candidates.map((c) => c.from) };
-}
+// WHY THERE IS NO STRUCTURAL-BREAK CALL HERE (recorded so nobody rebuilds it hopefully).
+//
+// The host's own Return handler builds `retain().delete().insertEnter().insertLineMarker(attrs)`. We
+// resolved a class that HAS insertEnter - a live delta instance's constructor, since
+// `editor.modulesContainer` exposes only `Range` - and it applied the content correctly. It did not
+// trigger the repaint: the model gained the line and the screen did not (live, 2026-12-12 00:39).
+// A model write that the host does not re-render is worse than a plain edit, because it makes every
+// following gesture look like a disagreement.
+//
+// `insertData("\n")` is structural in this editor (a measured fact: three real line blocks) AND it
+// goes through the pipeline that repaints, so that is what a break uses.
 
 /** One beacon per `o`/`O`: what the break became, so the next diagnosis has numbers. */
 function reportBreak(detail) {

@@ -1859,3 +1859,35 @@ exactly right — the class does not have to come from `modulesContainer` (which
 
 Tests: 211 pass / 0 fail, including `?leak` — a fixture whose break inserts a literal marker
 character, which must be refused, restored, and reported as `mismatch-restored`.
+
+**0.14.2: a model write the host does not re-render is a poisoned document (live, 00:39).**
+
+The structural break worked and still broke everything:
+
+```
+lark-break {"fixed":"ok", "now":"aaa\n\nbbb\n\nccc\n"}     model got the line
+lark-range {"why":"stale-model",
+            "model":"aaa\n\nbbb\n\nccc\n",
+            "dom":"aaa\n\nbbb\nccc"}                        screen never followed
+```
+
+The delta constructor we could reach applies content correctly but does not go through the pipeline
+that repaints. So the model ran one line ahead of the screen, every later gesture compared the two and
+refused, and `o`/`O` looked "rejected" while the model quietly held the right document.
+
+**The rule that follows: on a model host, the write must be the pipeline the host repaints from, not
+merely one that changes the content.** `insertData("\n")` satisfies both — it is structural in this
+editor (measured: three real line blocks from one newline) and it is the same call every other edit
+uses, so the host re-renders what we wrote.
+
+So the structural experiment is removed rather than left as an option: the host's `insertEnter()`
+path needs a class this build does not expose, and the substitute we could build changes the
+document behind the view's back. A break is a newline through `insertData`, verified against the RAW
+model text, restored on anything else, with the caret placed in the model afterwards.
+
+This is the answer to "shouldn't we be able to do any modification if we are already in the model":
+**the model is writable, but a modification is only done when the host has both the content AND the
+repaint.** Content without a repaint is indistinguishable, from the next gesture's point of view,
+from corruption. `insertData` is the one door that gives both.
+
+Tests: 205 / 0. Payload 0.14.2.

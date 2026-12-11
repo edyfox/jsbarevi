@@ -1903,13 +1903,14 @@ async function main() {
       const broke = await evaluate(mPage, `(() => {
         const d = window.driver, el = window.editor;
         const before = d.read(el);
+        const n0 = window.driverLog.length;
         const ok = d.insertParagraphAt(el, 7);      // before the last line
-        return JSON.stringify({ ok, before, after: d.read(el), marker: window.lineMarkerApplied() });
+        return JSON.stringify({ ok, before, after: d.read(el), viaChangeset: window.driverLog.slice(n0).includes("insertData") });
       })()`);
       check("o/O inserts the host's own structural break", JSON.parse(broke).ok, true);
       check("...one newline, in the right place", JSON.parse(broke).after, "aaa\nbbb\n\nccc");
-      check("...and NO marker op when the line carries no attributes",
-        JSON.parse(broke).marker, null);
+      check("...through the host's own changeset, so the view follows the model",
+        JSON.parse(broke).viaChangeset, true);
       // THE CARET, in the SAME coordinate system as the text. This is the half that historically
       // could only be bought by breaking the other half.
       check("o/O writes the caret in the host's own coordinates",
@@ -1971,11 +1972,6 @@ async function main() {
       // The break happens INSIDE the marked line, which is the only case where there are attributes
       // to copy. A line with none must get no insertLineMarker call at all (see below): on the class
       // we can reach, an EMPTY map inserts a literal marker character and poisons the model.
-      await evaluate(kPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"])`);
-      check("a break on a marked line carries its attributes",
-        await evaluate(kPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
-      check("...and the new line got them",
-        await evaluate(kPage, "window.lineMarkerApplied()"), ["lmkr"]);
       await evaluate(kPage, `window.setLines(["aaa","bbb","ccc"])`);
       check("a cross-line delete on a marked document is still exact",
         await evaluate(kPage, `window.driver.deleteRange(window.editor, 4, 8)`), true);
@@ -2040,26 +2036,6 @@ async function main() {
       check("...while the live document has the edit",
         await evaluate(dPage, "window.modelText()"), "text\n");
       try { dPage.close(); } catch { /* ignore */ }
-    }
-    {
-      // THE LIVE FAILURE, pinned: a break that leaks a marker character. The visible text still looks
-      // right, so a strip-and-compare verdict says "ok" - and every later edit refuses because the
-      // model now holds text the document does not. The verdict is on the RAW model text instead, and
-      // the model is put back.
-      const lPage2 = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?leak`);
-      await waitFor(lPage2, "!!window.ready", 10000);
-      await evaluate(lPage2, `document.getElementById("editor").focus()`);
-      await sleep(150);
-      await evaluate(lPage2, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
-      check("a break that leaks a marker character is refused",
-        await evaluate(lPage2, `window.driver.insertParagraphAt(window.editor, 7)`), false);
-      check("...the model is put back, character for character",
-        await evaluate(lPage2, "window.modelText()"), "aaa\nbbb\nccc\n");
-      check("...and the document reads as it did",
-        await evaluate(lPage2, "window.readDriver()"), "aaa\nbbb\nccc");
-      check("...and it says that it restored",
-        await evaluate(lPage2, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("mismatch-restored"))`), true);
-      try { lPage2.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last
