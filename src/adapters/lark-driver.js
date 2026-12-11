@@ -267,7 +267,22 @@ export const larkDriver = {
   // --- edits --------------------------------------------------------------
   deleteRange(el, from, to) {
     if (!modelOn()) return dom.deleteRange(el, from, to);
-    return applyRange(el, from, to, "");
+    if (applyRange(el, from, to, "")) return true;
+    // The host does not always agree with one big range. Measured 2026-12-11: a delete from a
+    // line start to the NEXT line start was reported as `{start 4, len 5}` instead of 4 and was
+    // refused by the placement check, while both halves of that range land exactly. So when a
+    // single range is refused, bisect ONE character off the end: in this host the shapes it
+    // agrees with are "inside a line" and "up to just before a line start".
+    //
+    // Each half is placed AND verified before it is applied, and the result is checked against
+    // the text the caller asked for, so a partial application is reported rather than believed.
+    if (to - from > 1) {
+      const before = dom.getFlatText(el);
+      if (applyRange(el, from, to - 1, "") && applyRange(el, to - 1, to, "")) {
+        return dom.getFlatText(el) === before.slice(0, from) + before.slice(to);
+      }
+    }
+    return false;
   },
   deleteBackwardAt(el, at) {
     if (!modelOn()) return dom.deleteBackwardAt(el, at);

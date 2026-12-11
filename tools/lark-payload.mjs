@@ -445,7 +445,10 @@ function main() {
       { name: "restore", want: saved, go: function () {
         if (typeof host.setText === "function") { host.setText(saved); }
         else { select(0, 4000); sync(); host.insertData(saved); }
-        select(saved.length, 4000); sync(); host.insertData("");
+        // trim whatever the host left past the saved text, through the DRIVER so the placement
+        // is verified (the plain projection left one blank line in the previous runs)
+        var extra = readNow().length;
+        if (extra > saved.length) driver.deleteRange(el, saved.length, extra);
       } },
     ];
     var run = function () {
