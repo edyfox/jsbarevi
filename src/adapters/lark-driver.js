@@ -247,7 +247,13 @@ export const larkDriver = {
     // The host applies deletions itself now, one changeset at a time, and the adapter's
     // verify-after-write still catches a refusal. No per-tick drain is needed: there is no
     // key pipeline to pace.
-    return { slowEdits: false, destructiveEdits: true };
+    // Measured 2026-12-11: two changesets issued back to back in the same task can collide -
+    // the second one placed exactly ({start 4, len 4}) and the document came back unchanged,
+    // i.e. the host dropped it. Human typing never does that, and the adapter's drain exists
+    // for exactly this shape ("a host that coalesces a burst"), so the knob is honoured here
+    // too: one edit per tick, off by default.
+    const cfg = globalThis.__larkVimCfg;
+    return { slowEdits: !!(cfg && cfg.slowEdits === true), destructiveEdits: true };
   },
 
   // --- read (DOM: this is what the adapter verifies against) ----------------

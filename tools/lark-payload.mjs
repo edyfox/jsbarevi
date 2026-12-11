@@ -407,9 +407,11 @@ function main() {
     var jobs = [
       // Each edit starts from a KNOWN text: chaining them made the previous run's corruption
       // impossible to attribute to a step.
+      // ONE change per step, deliberately: the 18:55 run issued a seed and an edit inside the
+      // same task, and the host dropped the second one even though its placement was exact.
+      // A user never does that, and measuring it was measuring the probe.
       { name: "seed-3-lines", want: "aaa" + NL + "bbb" + NL + "ccc", go: function () {
-        select(0, 4000); sync(); host.insertData("");
-        select(0, 0); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
+        select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
       } },
       // cross-line replace: the shape that landed exactly last run
       { name: "replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
@@ -418,19 +420,25 @@ function main() {
       } },
       // cross-line delete whose END sits on a line start: the shape that over-deleted by one,
       // and therefore the one the placement verification exists to catch
-      { name: "delete-line-2", want: "aaa" + NL + "ccc", go: function () {
+      { name: "reseed-3-lines", want: "aaa" + NL + "bbb" + NL + "ccc", go: function () {
         select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
+      } },
+      { name: "delete-line-2", want: "aaa" + NL + "ccc", go: function () {
         driver.deleteRange(el, 4, 8);
       } },
       // single-line control: deleting the first line INCLUDING its terminator is the
       // cross-line shape with no trailing line start, so it isolates the ambiguity
-      { name: "delete-first-line-with-terminator", want: "ccc", go: function () {
+      { name: "reseed-2-lines", want: "aaa" + NL + "ccc", go: function () {
         select(0, 4000); sync(); host.insertData("aaa" + NL + "ccc");
+      } },
+      { name: "delete-first-line-with-terminator", want: "ccc", go: function () {
         driver.deleteRange(el, 0, 4);
       } },
       // the structural case o/O uses, on a fresh single line
-      { name: "paragraph-end-of-line", want: "aaa" + NL + "bbb", go: function () {
+      { name: "seed-one-line", want: "aaabbb", go: function () {
         select(0, 4000); sync(); host.insertData("aaabbb");
+      } },
+      { name: "paragraph-end-of-line", want: "aaa" + NL + "bbb", go: function () {
         driver.insertParagraphAt(el, 3);
       } },
       // restore: whole-document write first (no range rounding), then trim anything past the
