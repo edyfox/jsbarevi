@@ -271,7 +271,21 @@ export const larkDriver = {
     // does not dispatch anything, and is skipped if the text has changed since the break - so a
     // fast typist is never moved and nothing on the caret hot path is touched.
     setTimeout(() => {
-      try { if (snapshot() === after) dom.setCursorAt(el, offset); } catch { /* host gone */ }
+      try {
+        if (snapshot() !== after) return;            // the user changed something: hands off
+        dom.setCursorAt(el, offset);
+        // The host re-derives our DOM caret in its OWN model and writes it back, and around a
+        // freshly created empty block that lands a constant distance late - reported
+        // 2026-12-11 as exactly +2, identically for `o` and `O`, which rules out a race and
+        // makes this a mapping offset. Only the host knows its own answer, so: one read, one
+        // correction, stop. Scoped to this gesture - nothing on the caret hot path reads or
+        // corrects anything.
+        const host = hostEditorOf(el);
+        const sel = host && host.editor && host.editor.selection;
+        if (!sel) return;
+        const p = sel.getSelection().toPosition();
+        if (p.len === 0 && p.start !== offset) dom.setCursorAt(el, offset - (p.start - offset));
+      } catch { /* host gone */ }
     }, 40);
     return ok;
   },

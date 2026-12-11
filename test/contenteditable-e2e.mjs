@@ -1544,6 +1544,16 @@ async function main() {
       await sleep(150);
       check("o/O asks for one break and gets exactly one",
         await evaluate(tPage, `window.handle.adapter.engine.hostText.split("\\n").length`), 4);
+      // The delayed re-place must never yank a caret the user has moved in the meantime.
+      await evaluate(tPage, `(() => {
+        const d = window.handle.adapter.driver, el = window.editor;
+        d.insertParagraphAt(el, 5);        // schedules a write at 5 on a later tick
+        d.insertTextAt(el, 0, "X");        // ...but the document changes first
+        return true;
+      })()`);
+      await sleep(140);
+      check("a delayed caret write is dropped when the text changed meanwhile",
+        await evaluate(tPage, `window.handle.adapter.driver.cursor(window.editor) !== 5`), true);
       try { tPage.close(); } catch { /* ignore */ }
     }
 
