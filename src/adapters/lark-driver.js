@@ -287,9 +287,21 @@ export const larkDriver = {
         const stage = (tag) => {
           try {
             const p = sel.getSelection().toPosition();
+            // What did OUR write actually become in this DOM? Every earlier reading answered
+            // with the host's model position, which is not what the user sees in INSERT mode -
+            // there the visible caret IS the DOM selection. So report the node it landed in too.
+            const s = getSelection();
+            const node = s && s.anchorNode;
+            const dom = node ? {
+              node: node.nodeName,
+              parent: node.parentElement ? String(node.parentElement.className || node.parentElement.nodeName).slice(0, 30) : "-",
+              off: s.anchorOffset,
+              text: String(node.textContent || "").slice(0, 16),
+              siblings: node.parentElement ? node.parentElement.childNodes.length : -1,
+            } : "-";
             const rep = globalThis.__jsbareviReport;
             if (rep) rep("lark-caret", JSON.stringify({
-              stage: tag, want: offset, host: { start: p.start, len: p.len },
+              stage: tag, want: offset, host: { start: p.start, len: p.len }, dom,
             }));
             return p;
           } catch { return null; }
