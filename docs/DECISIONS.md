@@ -1117,3 +1117,50 @@ A refused edit is a visible error on a status line. A mis-placed one silently ea
 which is the failure this whole seam exists to remove. The check costs one `getSelection()` per
 commit, and a host that exposes no selection object falls back to the DOM bridge unverified
 (documented, because verification is impossible there and the fixture depends on it).
+
+## The document was lying: Lark's empty trailing blocks are not part of it (2026-12-11, 0.11.0)
+
+Seven versions (0.10.4 -> 0.10.10) chased this as a PLACEMENT bug: verify the range, verify the
+caret, route every setter through the verified path, compensate a delta. The reporter's verdict
+after all of them was "exactly the same behaviour", and that was the correct diagnosis of the
+work, not of the bug.
+
+**The error was in the ruler.** Lark keeps one or two EMPTY `.ace-line` blocks at the end of the
+composer. `getFlatText` is `blocks.map(text).join("\n")`, so every empty trailing block adds a
+newline the host's own document does not have:
+
+```
+three real lines + two empty blocks
+  getFlatText -> "aaaaaa\nbbbbbb\ncccccc\n\n"   22 characters
+  host model  -> "aaaaaa\nbbbbbb\ncccccc"       20 characters
+```
+
+The driver's `read()` is what the engine adopts as the document, so the buffer ended in phantom
+lines: the cursor could sit on a line that exists only in our reader, `Esc` moved left inside
+that phantom space, and every projection then wrote a legal offset computed on the longer
+document. Nothing threw, nothing was out of range, and no amount of verifying the write could
+see it — the write agreed with the wrong ruler.
+
+So: **the read has to be the document**, not the DOM's block structure.
+`read` now trims trailing empty lines and `cursor` clamps into the same trimmed text, because a
+caret in a different space from the text is the same bug wearing a different hat.
+
+Verified locally on the composer's exact DOM shape (three text blocks + two empty blocks): before,
+`read` 22 and the engine's cursor at 22; after, `read` 20, and `Escape` from the end of the last
+line puts the engine cursor at 19 and the document caret at 19 — the last `c`, which is where vim
+puts it. Pinned by `/larktrail` in `test/contenteditable-e2e.mjs`; the assertion fails if the trim
+is removed, which is the only reason to believe it.
+
+Two things this says about the eight versions before it:
+
+- **A verification loop cannot catch a wrong input.** "Did the host agree with my offset" is
+  vacuous when the offset came from a document the host never had. The probe runs that measured
+  the caret map as "exact" were exact *against the same wrong ruler*.
+- **The instrument had the same bug as the code.** The probe compared `innerText` (which pads
+  empty lines) with `getFlatText` (which counts them) and called the difference "three spaces" —
+  and then the fix made the probe agree with the driver, hiding the host's disagreement instead
+  of surfacing it.
+
+Not addressed here, deliberately: the engine's own buffer policy (it adds its EOL; trailing
+blank lines a user types are still not in the buffer). If a real draft ever needs to end in
+blank lines, that is a separate decision about the adapter, not a trim.

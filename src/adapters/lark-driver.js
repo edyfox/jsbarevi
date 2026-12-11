@@ -68,6 +68,22 @@ export function hostEditorOf(node) {
   return null;
 }
 
+/**
+ * Lark keeps one or more EMPTY trailing `.ace-line` blocks in the composer, and `getFlatText`
+ * joins blocks with "\n" - so each empty trailing block contributes a newline the host's own
+ * document does not have.
+ *
+ * Measured 2026-12-11 on a 3-line composer (three `aaaaaa/bbbbbb/cccccc` lines plus two empty
+ * blocks): `getFlatText` returned 22 characters, the host's model has 20, and the engine
+ * adopted 22 - so its cursor could sit on a line that does not exist. Every caret projection
+ * then inherited the phantom tail, which is why Escape appeared to move the caret two
+ * characters too far left and `i` kept it there.
+ *
+ * Trailing empty lines carry no text, so they are not part of the buffer. The engine adds its
+ * own end-of-line (`buffer.ensureEol`), so trimming here is the shape it already expects.
+ */
+const trimTrailingEmpties = (text) => String(text).replace(/\n+$/, "");
+
 /** Is the model write path on? Read per commit, so the beacon can flip it. */
 function modelOn() {
   try {
@@ -287,10 +303,12 @@ export const larkDriver = {
   },
 
   // --- read (DOM: this is what the adapter verifies against) ----------------
-  read: (el) => dom.getFlatText(el),
+  read: (el) => trimTrailingEmpties(dom.getFlatText(el)),
   blocks: (el) => dom.getBlocks(el),
   offsetAt: (el, node, offset) => dom.flatOffsetAt(el, node, offset),
-  cursor: (el) => dom.flatOffsetFromSelection(el),
+  // The caret lives in the same trimmed document as `read`, or the engine and the driver
+  // disagree about where the end is (the second half of the same bug).
+  cursor: (el) => Math.min(dom.flatOffsetFromSelection(el), trimTrailingEmpties(dom.getFlatText(el)).length),
 
   // --- caret and projection (the host tracks this selection) ---------------
   /**

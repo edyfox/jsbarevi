@@ -563,10 +563,28 @@ const LARK_DRIVER_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// ---- a Lark composer with its EMPTY TRAILING BLOCKS -------------------------
+//
+// Lark keeps one or two empty `.ace-line` blocks at the end of the composer, and `getFlatText`
+// joins blocks with a newline - so each empty trailing block used to add a phantom newline the
+// host's own document does not have. Measured 2026-12-11: `getFlatText` 22 characters, the host
+// 20, and the engine adopted 22, so its cursor could sit on a line that does not exist. That is
+// why Escape looked like it moved the caret two characters too far left.
+const LARK_TRAIL_HOST = `<!doctype html>
+<meta charset="utf-8">
+<div id="editor" contenteditable="true"><div class="ace-line">aaaaaa</div><div class="ace-line">bbbbbb</div><div class="ace-line">cccccc</div><div class="ace-line"><br></div><div class="ace-line"><br></div></div>
+<script type="module">
+  const { attach, larkDriver } = await import("/src/entry.js");
+  const el = document.getElementById("editor");
+  window.handle = attach(el, { editorUrl: "", driver: larkDriver });
+  window.editor = el;
+  window.ready = true;
+</script>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/larkdriver", "/adopt"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/larkdriver", "/larktrail", "/adopt"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -580,6 +598,7 @@ function serve() {
         : url === "/reattach" ? REATTACH_HOST
         : url === "/driver" ? DRIVER_HOST
         : url === "/larkdriver" ? LARK_DRIVER_HOST
+        : url === "/larktrail" ? LARK_TRAIL_HOST
         : url === "/adopt" ? ADOPT_HOST : PAGE);
       return;
     }
@@ -1492,6 +1511,27 @@ async function main() {
       check("...and the text settles instead of growing a second break",
         await evaluate(oPage, `window.handle.adapter.engine.hostText`), once);
       try { oPage.close(); } catch { /* ignore */ }
+    }
+
+    // The trailing empty blocks Lark keeps must NOT become part of the document.
+    {
+      const tPage = await openPage(chromePort, `http://127.0.0.1:${port}/larktrail`);
+      await waitFor(tPage, "!!window.ready", 10000);
+      await evaluate(tPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("empty trailing blocks are not part of the document",
+        await evaluate(tPage, `window.handle.adapter.engine.hostText`), "aaaaaa\nbbbbbb\ncccccc");
+      // Put the caret at the end of the last real line, then Escape: vim moves it one left,
+      // onto the last character. Before the trim this landed on a phantom line instead.
+      await evaluate(tPage, `window.handle.adapter.driver.place(window.editor, 20)`);
+      await sleep(120);
+      await typeKeys(tPage, "<Escape>");
+      await sleep(180);
+      check("Escape lands on the last character of the last real line",
+        await evaluate(tPage, `window.handle.adapter.engine.cursor`), 19);
+      check("...and the document caret agrees with it",
+        await evaluate(tPage, `window.handle.adapter.driver.cursor(window.editor)`), 19);
+      try { tPage.close(); } catch { /* ignore */ }
     }
 
     // The witness for why the driver fires `selectionchange`: the same host, the same edit,
