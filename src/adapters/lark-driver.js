@@ -153,127 +153,15 @@ bb" replaced
  * absorb the selection, and read back the position object it produced. Those objects are what
  * `setSelection({start, end})` wants, so the range never leaves the host's own coordinate space.
  */
-/** The host's own flat idea of its selection: `{start, len}`. */
-function hostRange(host) {
-  try {
-    const r = selectionOf(host).getSelection();
-    const p = r.toPosition();
-    return { start: p.start, len: p.len };
-  } catch {
-    return null;
-  }
-}
-
-/** A collapsed caret at `offset`, read back as the host's own position object. */
-function hostPosition(el, host, offset) {
-  try {
-    dom.setCursorAt(el, offset);
-    syncSelection();
-    const range = selectionOf(host).getSelection();
-    return (range && range.start) || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Put the host's selection on flat `[from, to)`, and PROVE it before anyone writes.
- *
- * Measured 2026-12-11 on a three-line composer: a collapsed caret converts perfectly
- * (0->0, 4->line 1 offset 0->4, 8->line 2 offset 0->8, 11->11), a cross-line REPLACE
- * landed exactly, and a cross-line DELETE whose end sat on a line start applied one
- * character too many (`aaa\nbbb\nccc` minus `[4,8)` came out `aaa\ncc`).
- *
- * So placement is not trustworthy in one shot, and the difference between "the range I asked
- * for" and "the range the host will apply" is exactly the thing that made `u` unreliable. The
- * answer is not a cleverer offset formula: it is to place, read the host's own `toPosition()`,
- * and accept ONLY an exact match — trying the next strategy otherwise, and refusing if none
- * of them agrees. A refused edit is reported by the adapter; a mis-placed one silently eats a
- * character.
- */
-/**
- * Put the caret at `offset`, and compensate for a systematic error.
- *
- * The block-adjacent ambiguity is a CONSTANT in practice (two characters on the report that
- * produced this: `aaaaaa/bbbbbb/cccccc`, Escape landing on the 4th character of the last line
- * instead of the 6th, twice in a row). So measure where the host actually put it, subtract
- * that delta, and place again — instead of trying fixed candidate positions and hoping one of
- * them is the right shape.
- */
-function placeCaret(el, host, offset) {
-  const read = (target) => {
-    if (target < 0) return null;
-    dom.setCursorAt(el, target);
-    syncSelection();
-    const p = hostRange(host);
-    return p && p.len === 0 ? p.start : null;
-  };
-  const first = read(offset);
-  if (first === offset) return true;
-  if (typeof first === "number") {
-    const second = read(offset - (first - offset));
-    if (second === offset) return true;
-    if (typeof second === "number" && read(offset - (second - offset)) === offset) return true;
-  }
-  for (const nudge of [1, -1, 2, -2, 3, -3]) {
-    if (read(offset + nudge) === offset) return true;
-  }
-  return false;
-}
-
-function placeRange(el, host, from, to) {
-  const want = { start: from, len: to - from };
-  // Verification needs the host to expose its own selection. If it does not (a stripped build,
-  // or the e2e fixture), there is nothing to check against and the DOM bridge is all there is.
-  if (!hostRange(host)) {
-    dom.projectRange(el, from, to);
-    syncSelection();
-    return true;
-  }
-  const matches = () => {
-    const p = hostRange(host);
-    return !!p && p.start === want.start && p.len === want.len;
-  };
-  const strategies = [
-    // 1. two host positions, as the host reports them
-    () => {
-      const end = hostPosition(el, host, to);
-      const begin = hostPosition(el, host, from);
-      if (!begin || !end) return false;
-      const sel = selectionOf(host);
-      sel.setSelection({ start: begin, end });
-      return true;
-    },
-    // 2. the same, then let the host write it back to the DOM (it may normalize)
-    () => {
-      if (!strategies[0]()) return false;
-      const sel = selectionOf(host);
-      if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
-      return true;
-    },
-    // 3. the DOM bridge: exact for single-line ranges, off by one across a line boundary
-    () => {
-      dom.projectRange(el, from, to);
-      syncSelection();
-      return true;
-    },
-  ];
-  for (const strategy of strategies) {
-    try {
-      if (!strategy()) continue;
-    } catch {
-      continue;
-    }
-    if (matches()) return true;
-  }
-  return false;
-}
-
 function applyRange(el, from, to, text) {
   const host = hostEditorOf(el);
   if (!host) return false;
   if (from !== to || text) {
-    if (!placeRange(el, host, from, to)) return false;
+    // `projectRange` returns nothing to judge: the adapter never checks it either, and a host
+    // that ignores the projection is caught by verify-after-write, not here.
+    dom.projectRange(el, from, to);
+    // ...but the host will not see it until its own `selectionchange` handler runs, so ask.
+    syncSelection();
   }
   try {
     host.insertData(text === undefined ? "" : String(text));
@@ -321,31 +209,14 @@ export const larkDriver = {
    * the fix is the same pattern as the range check: place, read the host's own position, and
    * correct by the measured delta before giving up.
    */
-  place(el, offset) {
-    // Every NORMAL-mode movement writes the caret through `project` (see the adapter's
-    // _writeSelection), so this is only the explicit "put it here" path.
-    return this.project(el, offset, offset);
-  },
-  /**
-   * Put the selection on [from, to) — the caret in NORMAL mode, a range in VISUAL — and
-   * PROVE the host agrees.
-   *
-   * Measured 2026-12-11, and it is the last one: `place()` was verified from 0.10.8 but the
-   * adapter moves the NORMAL caret with `driver.project`, which was still an unverified DOM
-   * write. Result, reported from live use on `aaaaaa/bbbbbb/cccccc`: Escape put the caret on
-   * the 4th character of the last line instead of the 6th, and `i` then kept that wrong caret
-   * (INSERT deliberately does not move it). Two characters early, every time, because the
-   * block-adjacent offsets are exactly where the DOM position is ambiguous.
-   */
-  project(el, from, to) {
-    if (!modelOn()) { dom.projectRange(el, from, to); return true; }
-    const host = hostEditorOf(el);
-    if (!host) { dom.projectRange(el, from, to); return true; }
-    // A caret is the hot path (every movement, every mode change) and its error is a constant,
-    // so measure and compensate. A range gets the strategy loop, which tries shapes.
-    if (from === to) return placeCaret(el, host, from);
-    return placeRange(el, host, from, to);
-  },
+  // One plain DOM write, deliberately. 0.10.8-0.10.10 replaced this with "place, read the
+  // host's position, correct, verify", and that was the regression: `_writeSelection` calls
+  // this on EVERY selection change, so a mouse drag got several setCursorAt calls and several
+  // synthetic `selectionchange` events per frame, which fought the user's own selection. A
+  // caret is a hint to the host, not a claim that needs proving; the edit paths carry the
+  // verification, where a wrong range actually costs text.
+  place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
+  project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
   // --- ranges -------------------------------------------------------------
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
   snapInsert: (el, offset) => dom.snapInsert(el, offset),
@@ -353,22 +224,7 @@ export const larkDriver = {
   // --- edits --------------------------------------------------------------
   deleteRange(el, from, to) {
     if (!modelOn()) return dom.deleteRange(el, from, to);
-    if (applyRange(el, from, to, "")) return true;
-    // The host does not always agree with one big range. Measured 2026-12-11: a delete from a
-    // line start to the NEXT line start was reported as `{start 4, len 5}` instead of 4 and was
-    // refused by the placement check, while both halves of that range land exactly. So when a
-    // single range is refused, bisect ONE character off the end: in this host the shapes it
-    // agrees with are "inside a line" and "up to just before a line start".
-    //
-    // Each half is placed AND verified before it is applied, and the result is checked against
-    // the text the caller asked for, so a partial application is reported rather than believed.
-    if (to - from > 1) {
-      const before = dom.getFlatText(el);
-      if (applyRange(el, from, to - 1, "") && applyRange(el, to - 1, to, "")) {
-        return dom.getFlatText(el) === before.slice(0, from) + before.slice(to);
-      }
-    }
-    return false;
+    return applyRange(el, from, to, "");
   },
   deleteBackwardAt(el, at) {
     if (!modelOn()) return dom.deleteBackwardAt(el, at);

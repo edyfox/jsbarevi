@@ -1164,3 +1164,34 @@ Two things this says about the eight versions before it:
 Not addressed here, deliberately: the engine's own buffer policy (it adds its EOL; trailing
 blank lines a user types are still not in the buffer). If a real draft ever needs to end in
 blank lines, that is a separate decision about the adapter, not a trim.
+
+## Reverted: verifying the caret on the hot path (2026-12-11, 0.11.1)
+
+Reported from live use, correctly and bluntly: "very messed up, even for the very basic mouse
+movement... all the basic text editing used to be working quite well until we attempted to fix
+`o`/`O`."
+
+That was right, and it was my regression, not the host's behaviour. 0.10.8–0.10.10 routed the
+caret through a verified placement: `setCursorAt`, read the host's own position, correct, re-read,
+try neighbours. `_writeSelection` calls that on **every selection change**, so a mouse drag got
+several caret writes and several synthetic `selectionchange` dispatches per frame, each one
+overwriting the selection the user was making and re-entering the host's own selection handler.
+
+The pattern is what was wrong, not the arithmetic:
+
+- **A caret is a hint, not a claim.** The host eventually decides where the caret is; writing it,
+  reading it back, and writing it again is a loop that races the user. The edit paths keep their
+  verification, because there a wrong range costs text.
+- **The hot path is not the place to add proof.** One read-back per keystroke is cheap; six DOM
+  writes and three synthetic events per frame are not, and on a drag they are destructive.
+- **The bug being chased was never in this path** — it was the phantom trailing newlines in
+  `read()` (above). Nine versions instrumented the write; the input was wrong. Adding machinery
+  to the wrong layer does not just fail to help, it breaks what worked.
+
+Reverted to a single plain DOM write for `place`/`project`, and the delete range no longer
+bisects (a refused range must not be followed by two more destructive writes). **The trim stays**
+— that is the actual fix, and it is verified.
+
+Lesson worth keeping: when a fix stops working on the way to a fix, suspect the fix. The reporter
+noticed the regression before the instrumentation did, and the instrumentation was measuring the
+wrong layer at the time.
