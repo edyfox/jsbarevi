@@ -716,8 +716,8 @@ export const larkDriver = {
       //
       // Going through `insertData` keeps the ONE property that matters: the same pipeline as every
       // other edit, so the host repaints what we wrote.
-      const ok = applyRange(el, offset, offset, "\n");
-      if (!ok) { reportBreak({ fixed: "refused", offset }); return false; }
+      const made = applyStructuralBreak(zone, hostFrom, 0, lineAttrsAt(zone, hostFrom));
+      if (!made.ok) { reportBreak({ fixed: "no-structural-api", offset, tried: made.tried }); return false; }
       const zoneNow = zoneOf(el);
       const rawNow = zoneNow ? modelTextOf(zoneNow) : null;
       const after = zoneNow && rawNow !== null ? markerTable(zoneNow, rawNow).visible : null;
@@ -726,7 +726,7 @@ export const larkDriver = {
       // gesture live, so a break that adds anything else is a mismatch, repaired below.
       const wantRaw = raw.slice(0, hostFrom) + "\n" + raw.slice(hostFrom);
       if (rawNow === wantRaw) {
-        reportBreak({ fixed: "ok", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
+        reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
         return true;
       }
       // THE HOST PRODUCED A DIFFERENT DOCUMENT. Put the model back where it was, through the
@@ -763,6 +763,97 @@ export const larkDriver = {
   caretRect: (el, offset) => dom.caretRect(el, offset),
   rangeRects: (el, from, to, opts) => dom.rangeRects(el, from, to, opts),
 };
+
+/**
+ * A paragraph break, the way the host makes one: a STRUCTURAL op in the model, then the host's own
+ * line refresh.
+ *
+ * The app's Return handler builds `retain().delete().insertEnter().insertLineMarker(attrs)` and calls
+ * `apply(changeset, {type:"doReturnKey"})`. `ContentState.apply` normalizes the changeset against the
+ * schema, applies it per zone and then calls `triggerChangeCbk` - the notification the views
+ * re-render from - and for a LINE-level change the host also has `_forceRefresh(zoneId, lineIndexes)`,
+ * which clones those line states and calls `_refreshCbk({zoneId, lineArr})`.
+ *
+ * Text edits only need `apply` (that is why `x`, `dw` and typing repaint). A break changes the LINE
+ * STRUCTURE, and without the line refresh the content lands and the screen keeps the old lines -
+ * measured live: model "aaa\n\nbbb\n\nccc\n" while the document showed "aaa\n\nbbb\nccc".
+ * So a break is: model op, then the host's refresh, with no fallback that skips the refresh.
+ */
+function structuralCandidates(zone) {
+  const out = [];
+  const wanted = (proto) => !!proto
+    && typeof proto.retain === "function"
+    && typeof proto.delete === "function"
+    && typeof proto.insertEnter === "function";
+  try {
+    const mc = zone.host.editor && zone.host.editor.modulesContainer;
+    if (mc) {
+      const keys = typeof mc.keys === "function" ? [...mc.keys()] : Object.keys(mc);
+      for (const key of keys) {
+        let Ctor = null;
+        try { Ctor = typeof mc.get === "function" ? mc.get(key) : mc[key]; } catch { Ctor = null; }
+        if (Ctor && wanted(Ctor.prototype)) out.push({ from: "modules:" + String(key).slice(0, 12), Ctor });
+      }
+    }
+  } catch { /* the registry is optional */ }
+  try {
+    const line = zone.state.getLine(0);
+    const delta = line && typeof line._getDelta === "function" ? line._getDelta() : null;
+    const Ctor = delta && delta.constructor;
+    if (Ctor && wanted(Ctor.prototype)) out.push({ from: "delta-ctor", Ctor });
+  } catch { /* optional */ }
+  return out;
+}
+
+/** The line attributes the host copies onto the new line (`getLineAttributes().toMap()`). */
+function lineAttrsAt(zone, hostOffset) {
+  try {
+    let point = null;
+    try { point = zone.state.offsetToPoint(hostOffset); } catch { point = null; }
+    const index = point && typeof point.line === "number" ? point.line : 0;
+    const line = zone.state.getLine(index);
+    if (!line || typeof line.getLineAttributes !== "function") return null;
+    const attrs = line.getLineAttributes();
+    return attrs && typeof attrs.toMap === "function" ? attrs.toMap() : (attrs || null);
+  } catch { return null; }
+}
+
+/**
+ * Apply one structural break, then make the host rebuild the lines it touched.
+ *
+ * `_forceRefresh` is the host's own call for exactly this (`apply` alone notifies, but a line-level
+ * change also needs those line states rebuilt). Without it the model and the screen disagree - the
+ * failure that made every later gesture refuse. Returns `{ok, via, refreshed}`.
+ */
+function applyStructuralBreak(zone, hostOffset, hostLen, attrs) {
+  const candidates = structuralCandidates(zone);
+  for (const cand of candidates) {
+    try {
+      const cs = new cand.Ctor({ zoneId: zone.zoneId });
+      cs.retain(hostOffset);
+      if (hostLen) cs.delete(hostLen);
+      cs.insertEnter();
+      // ONLY when there is something to copy: `insertLineMarker({})` inserts a literal marker
+      // character on the class we can reach, which poisons the document.
+      if (attrs && typeof cs.insertLineMarker === "function" && Object.keys(attrs).length > 0) {
+        cs.insertLineMarker(attrs);
+      }
+      const content = zone.host.getContentState();
+      content.apply(cs);
+      let refreshed = false;
+      try {
+        const point = zone.state.offsetToPoint(hostOffset);
+        const line = point && typeof point.line === "number" ? point.line : 0;
+        if (typeof content._forceRefresh === "function") {
+          content._forceRefresh(zone.zoneId, [Math.max(0, line - 1), line, line + 1]);
+          refreshed = true;
+        }
+      } catch { refreshed = false; }
+      return { ok: true, via: cand.from, refreshed };
+    } catch { /* try the next route */ }
+  }
+  return { ok: false, via: null, tried: candidates.map((c) => c.from), refreshed: false };
+}
 
 // WHY THERE IS NO STRUCTURAL-BREAK CALL HERE (recorded so nobody rebuilds it hopefully).
 //

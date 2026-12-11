@@ -1891,3 +1891,39 @@ repaint.** Content without a repaint is indistinguishable, from the next gesture
 from corruption. `insertData` is the one door that gives both.
 
 Tests: 205 / 0. Payload 0.14.2.
+
+**0.14.3: a write is `apply` PLUS the host's line refresh — what Lark itself does (live, 00:45).**
+
+The reporter asked the right question: what does Lark do when IT edits — modify the model, then
+refresh the view? Yes, and the source says exactly where:
+
+```js
+// ContentState
+apply(changeset, opts) {
+  const changes = this.applyToContentState(changeset, opts);  // schema-normalize, per-zone apply
+  return this.triggerChangeCbk({ ...changes, options: opts }); // the views' re-render
+}
+_forceRefresh(zoneId, lineIndexes) {   // rebuild those LINE states, then notify
+  ... clone + splice each line ... ; this._refreshCbk?.({ zoneId, lineArr: lineIndexes });
+}
+```
+
+Text edits only need `apply` — that is why `x`, `dw` and typing repaint. A break changes the LINE
+STRUCTURE, and a line change needs `_forceRefresh` on those lines as well. We were doing the model
+half only, which is why the content landed and the screen kept the old lines:
+
+```
+model "aaa\n\nbbb\n\nccc\n"      doc "aaa\n\nbbb\nccc"
+```
+
+So `o`/`O` is now: the host's own structural op (`insertEnter()`, resolved from a reachable class)
+**and** `_forceRefresh(zoneId, [line-1, line, line+1])`, then the raw verification, the repair on
+mismatch, and the caret in the model. There is no fallback that skips the refresh — a write the host
+does not re-render is the failure mode we keep paying for.
+
+The beacon carries the proof per gesture: `{"fixed":"ok","via":"delta-ctor","refreshed":true,...}`.
+`refreshed:false` means the build has no `_forceRefresh`, and then the gesture must refuse rather
+than diverge — that is the same class of decision as `no-structural-api`.
+
+Tests: 206 / 0, and `/larkmodel` asserts the refresh call happened for a break (a fixture whose host
+exposes `_forceRefresh` the way the app does).

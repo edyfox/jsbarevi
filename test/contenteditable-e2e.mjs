@@ -815,6 +815,12 @@ const LARK_MODEL_HOST = `<!doctype html>
       }
       window.driverLog.push("changeset");
     },
+    // The host's own "rebuild these lines and tell the views" call. Without it a structural change
+    // lands in the model and the screen keeps the old lines (measured live 2026-12-12 00:39).
+    _forceRefresh(zone, lineIndexes) {
+      window.refreshed = { zone, lines: lineIndexes };
+      window.driverLog.push("refresh");
+    },
   };
   const host = {
     // The registry the host resolves classes through (it uses it for Range), so the structural
@@ -1905,12 +1911,15 @@ async function main() {
         const before = d.read(el);
         const n0 = window.driverLog.length;
         const ok = d.insertParagraphAt(el, 7);      // before the last line
-        return JSON.stringify({ ok, before, after: d.read(el), viaChangeset: window.driverLog.slice(n0).includes("insertData") });
+        const log = window.driverLog.slice(n0);
+        return JSON.stringify({ ok, before, after: d.read(el), viaChangeset: log.includes("changeset") || log.includes("insertData"), refreshed: log.includes("refresh") });
       })()`);
       check("o/O inserts the host's own structural break", JSON.parse(broke).ok, true);
       check("...one newline, in the right place", JSON.parse(broke).after, "aaa\nbbb\n\nccc");
-      check("...through the host's own changeset, so the view follows the model",
+      check("...through the host's own changeset",
         JSON.parse(broke).viaChangeset, true);
+      check("...and the host's line refresh ran, so the view follows the model",
+        JSON.parse(broke).refreshed, true);
       // THE CARET, in the SAME coordinate system as the text. This is the half that historically
       // could only be bought by breaking the other half.
       check("o/O writes the caret in the host's own coordinates",
