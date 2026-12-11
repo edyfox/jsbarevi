@@ -1992,3 +1992,34 @@ that the document was left alone.
 
 Lesson worth keeping: **a verification is a claim about the host, and a wrong verdict looks exactly
 like a broken host.** Both numbers above were the instrument, not the subject.
+
+**o/O WORKS: the host's own break, the host's own refresh, the host's own caret (0.14.7, live 01:36).**
+
+First correct `o`/`O` on Lark, after two evenings. The proof, from the beacon log:
+
+```
+01:36:07 lark-break   {"fixed":"ok","offset":49,"via":"delta-ctor","refreshed":true,"ourLines":7,...}
+01:36:07 lark-refresh {"zone":"0","lines":[4,5,6],"keysChanged":3,"agree":true}
+01:36:21 lark-break   {"fixed":"caret-ok","want":62,"got":{"start":62,"len":0}}
+01:36:24 lark-break   {"fixed":"ok","offset":54,...}   + caret-ok 62
+```
+
+Three independent facts, per gesture:
+
+- **content**: `insertEnter()` + `insertLineMarker(attrs)` in the model, and the settled VISIBLE text is
+  exactly our text plus one newline with the line count up by one;
+- **view**: `_forceRefresh(zoneId, touched lines)` re-keyed every line it was given
+  (`keysChanged: 3` of 3) - the host's own synchronous model→DOM push;
+- **caret**: written as a model position, read back identical (`want 62 == got.start 62`).
+
+It repeated across presses (offsets 49, 54, 55), so it is the mechanism and not a lucky run.
+
+**What it took, in order, and none of it was a hack:** read the host's render path from the containers
+(the previous entry), use the host's structural op rather than a text newline, then call the host's own
+line refresh, and write the caret in the same coordinates. Four things I had wrong along the way, all
+mine: the marker character read from `getModelText` instead of `getText`; a verdict that a correct break
+could never pass (two cells, not one); a self-check reading a zone object the host had already replaced;
+and an enable switch that made a working mechanism look banned.
+
+Status: Lark now supports navigation, insert, delete (cross-line included), registers, visual, `:q`, and
+`o`/`O` - all as model writes through editor-kit's own pipeline.
