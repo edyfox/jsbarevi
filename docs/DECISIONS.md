@@ -1212,3 +1212,28 @@ the caret/mouse path is untouched.
 
 Test: `/larktrail` calls `insertParagraphAt` twice at one anchor and asserts the document gained
 exactly one line; disabling the memo fails it.
+
+**The o/O caret is now expressed in the host's coordinates, not corrected by a delta (0.11.5).**
+
+Asking for a systematic diagnosis rather than a measured offset was the right question, and it
+changed the fix. Two facts from the host's own source settle it:
+
+- the DOM writer *can* address an empty block: `selectionFromFlatOffset` -> `domPosInBlock(block, 0)`
+  returns `{node: block, offset: 0}` (via the placeholder `<br>`'s parent), measured round-trip
+  exact in the harness. So the writer was never the problem.
+- the host stores positions as `{zoneId, line, offset}` - measured, the end of line 3 of a
+  three-line document is `{line:2, offset:3}`.
+
+So the caret after a paragraph break has an exact expression in the host's own language: a break
+always leaves the caret at a LINE START, i.e. `(line: newlines before the offset, offset: 0)`.
+0.11.4 corrected a measured +2 by subtracting it; 0.11.5 never measures a delta - it hands the
+host the coordinate the host itself stores, then writes it back to the DOM with
+`updateBrowserSelection()`. The compensation is gone.
+
+It also reports one read-only `lark-caret` beacon per `o`/`O`: what we asked for, the line we
+computed, and what the host says it has afterwards. If those disagree, the next diagnosis has the
+numbers instead of another guess - and if they agree, the placement is provably right rather than
+visually right.
+
+Scoped as before: this runs only from `insertParagraphAt`, only after the text is confirmed
+unchanged, and nothing on the caret hot path reads or corrects anything.

@@ -266,25 +266,49 @@ export const larkDriver = {
     lastBreak = { el, offset, after };
     // The adapter re-places the caret on the next tick (setTimeout 0), but in this host the
     // block structure is still settling at that point: reported 2026-12-11, `O` put the caret
-    // two characters into the line BELOW the new one. One delayed write at the SAME offset,
-    // after the structure has settled, is the whole fix. It does NOT read the host's position,
-    // does not dispatch anything, and is skipped if the text has changed since the break - so a
-    // fast typist is never moved and nothing on the caret hot path is touched.
+    // two characters into the line BELOW the new one, identically for `o`. So the caret is
+    // written once more after the structure settles - and written in the HOST's own terms (see
+    // below) rather than through the DOM. Skipped if the text changed in the meantime, so a
+    // fast typist is never moved, and nothing on the caret hot path does any of this.
     setTimeout(() => {
       try {
         if (snapshot() !== after) return;            // the user changed something: hands off
-        dom.setCursorAt(el, offset);
-        // The host re-derives our DOM caret in its OWN model and writes it back, and around a
-        // freshly created empty block that lands a constant distance late - reported
-        // 2026-12-11 as exactly +2, identically for `o` and `O`, which rules out a race and
-        // makes this a mapping offset. Only the host knows its own answer, so: one read, one
-        // correction, stop. Scoped to this gesture - nothing on the caret hot path reads or
-        // corrects anything.
+        // Express the caret in the HOST's own language instead of translating through the DOM.
+        //
+        // The host numbers positions as {zoneId, line, offset} - measured: the end of line 3 of
+        // a three-line document is {line:2, offset:3}. A paragraph break always leaves the caret
+        // at a LINE START, so the target is (line: how many newlines precede this offset,
+        // offset: 0). That is not a correction for a measured error: it is the coordinate the
+        // host actually stores, which is why the DOM round-trip kept landing a constant
+        // distance away inside a freshly created empty block.
         const host = hostEditorOf(el);
         const sel = host && host.editor && host.editor.selection;
-        if (!sel) return;
-        const p = sel.getSelection().toPosition();
-        if (p.len === 0 && p.start !== offset) dom.setCursorAt(el, offset - (p.start - offset));
+        const flat = trimTrailingEmpties(dom.getFlatText(el));
+        let placed = false;
+        let line = 0;                       // the diagnostics below need it even when unplaced
+        if (sel && typeof sel.setSelection === "function") {
+          try {
+            const range = sel.getSelection();
+            const zoneId = range && range.start ? range.start.zoneId : 0;
+            line = 0;
+            for (let i = 0; i < offset && i < flat.length; i++) if (flat.charCodeAt(i) === 10) line++;
+            const at = { zoneId, line, offset: 0 };
+            sel.setSelection({ start: at, end: { zoneId, line, offset: 0 } });
+            if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
+            placed = true;
+          } catch { placed = false; }
+        }
+        if (!placed) dom.setCursorAt(el, offset);
+        // Leave the numbers behind for the next diagnosis: what we asked for and what the host
+        // says it has. Read-only.
+        try {
+          const p = sel && sel.getSelection ? sel.getSelection().toPosition() : null;
+          const rep = globalThis.__jsbareviReport;
+          if (rep) rep("lark-caret", JSON.stringify({
+            want: offset, line, flatLen: flat.length,
+            host: p ? { start: p.start, len: p.len } : "-",
+          }));
+        } catch (e) { /* reporting only */ }
       } catch { /* host gone */ }
     }, 40);
     return ok;
