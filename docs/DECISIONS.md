@@ -1195,3 +1195,20 @@ bisects (a refused range must not be followed by two more destructive writes). *
 Lesson worth keeping: when a fix stops working on the way to a fix, suspect the fix. The reporter
 noticed the regression before the instrumentation did, and the instrumentation was measuring the
 wrong layer at the time.
+
+**`O` made two empty lines because the adapter asks twice and the first one worked (0.11.2).**
+
+Reported: `aaa / [b]bb / ccc` + `O` gave two empty lines above the cursor instead of one. The
+adapter's `_openLineEntry` issues `insertParagraphAt` a **second** time when its read-back
+disagrees ("mid-block split needs two"). In this host the first call already created the line, so
+the second one added a second empty line and then the check failed — the text was committed and
+the status said failure.
+
+Minimal fix, inside the driver only: after a break at an anchor, remember what the document looked
+like; an immediate second call at the SAME anchor is treated as already satisfied. If anything
+else changed in between, or the first call did nothing (a host that refused it), the text differs
+and the call goes through normally. `o`/`O` are the only callers, so nothing else is touched, and
+the caret/mouse path is untouched.
+
+Test: `/larktrail` calls `insertParagraphAt` twice at one anchor and asserts the document gained
+exactly one line; disabling the memo fails it.

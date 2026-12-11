@@ -1531,6 +1531,19 @@ async function main() {
         await evaluate(tPage, `window.handle.adapter.engine.cursor`), 19);
       check("...and the document caret agrees with it",
         await evaluate(tPage, `window.handle.adapter.driver.cursor(window.editor)`), 19);
+      // o/O: the adapter asks for the paragraph break TWICE when its read-back disagrees
+      // ("mid-block split needs two"). In this host the first call already made the line, so
+      // the second produced two empty lines above the cursor. The driver now treats an
+      // immediate repeat at the same anchor as satisfied.
+      await evaluate(tPage, `(() => {
+        const d = window.handle.adapter.driver, el = window.editor;
+        d.insertParagraphAt(el, 4);      // the first call: one line
+        d.insertParagraphAt(el, 4);      // the adapter's second call: must be a no-op
+        return true;
+      })()`);
+      await sleep(150);
+      check("o/O asks for one break and gets exactly one",
+        await evaluate(tPage, `window.handle.adapter.engine.hostText.split("\\n").length`), 4);
       try { tPage.close(); } catch { /* ignore */ }
     }
 

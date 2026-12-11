@@ -37,6 +37,8 @@ import * as dom from "./contenteditable-dom.js";
 import { domDriver } from "./contenteditable-driver.js";
 
 const HOSTS = new WeakMap();
+/** The last paragraph break this driver made: `{el, offset, after}`. See insertParagraphAt. */
+let lastBreak = null;
 
 /**
  * The editor instance a Lark composer is driving, found from its own DOM.
@@ -242,19 +244,26 @@ export const larkDriver = {
     // "\n" here becomes the host's own block split, not a <br> we invented.
     return applyRange(el, offset, offset, text);
   },
+  /**
+   * Lazily the same break twice: the adapter's `o`/`O` path calls this again when its read-back
+   * disagrees with the text it expects ("mid-block split needs two"), and in this host the
+   * first call already created the line - so the second one produced TWO empty lines above the
+   * cursor. Reported 2026-12-11 on `aaa / [b]bb / ccc` + `O`.
+   *
+   * So: remember what the document looked like right after a break at an anchor, and treat an
+   * immediate second call at the SAME anchor as satisfied. If anything else changed in between
+   * (or the first call did nothing, because the host refused it), the text differs and the call
+   * goes through as normal. Nothing else about the gesture changes.
+   */
   insertParagraphAt(el, offset) {
-    // A newline through the model IS structural here: measured 2026-12-11, `insertData` with
-    // three newlines produced three real `DIV.ace-line` blocks, so the host does build lines
-    // from it. `dom.insertParagraphAt` (execCommand "insertParagraph") is a NO-OP in this host
-    // - the same run reported one block and unchanged text - so it must not be used.
-    //
-    // What broke `o`/`O` was the PLACEMENT, not the newline: the old projection landed one
-    // character early at every line boundary, so the split happened mid-block, the adapter's
-    // "mid-block split needs two" path fired, and two breaks appeared inside one block. With
-    // the range now built from the host's own positions, a single newline at the boundary is
-    // the whole operation.
-    if (!modelOn()) return dom.insertParagraphAt(el, offset);
-    return applyRange(el, offset, offset, "\n");
+    const snapshot = () => trimTrailingEmpties(dom.getFlatText(el));
+    const now = snapshot();
+    if (lastBreak && lastBreak.el === el && lastBreak.offset === offset && lastBreak.after === now) {
+      return true;
+    }
+    const ok = modelOn() ? applyRange(el, offset, offset, "\n") : dom.insertParagraphAt(el, offset);
+    lastBreak = { el, offset, after: snapshot() };
+    return ok;
   },
   insertAtCursor(text) {
     if (!modelOn()) return domDriver.insertAtCursor(text);
