@@ -453,7 +453,10 @@ function applyRange(node, from, to, text) {
     const table = ruler.table;
     const hFrom = table ? hostOffsetOf(table, from) : from;
     const hTo = table ? hostOffsetOf(table, to) : to;
-    if (setRange(zone, hFrom, hTo - hFrom) && insertThrough(zone, body)) return true;
+    if (setRange(zone, hFrom, hTo - hFrom) && insertThrough(zone, body)) {
+      refreshLines(zone, from, to);
+      return true;
+    }
 
     // The clamp: `fixRangePoint` caps a line offset at `getModelText().length - 1`, so a range
     // that ends on the document's last character loses its last character. The host's own text
@@ -461,7 +464,10 @@ function applyRange(node, from, to, text) {
     // same *text* position expressed where the clamp allows it.
     const rawLen = table ? table.hostLen : String(modelTextOf(zone) || "").length;
     if (to >= ruler.text.length && rawLen > hTo) {
-      if (setRange(zone, hFrom, rawLen - hFrom) && insertThrough(zone, body)) return true;
+      if (setRange(zone, hFrom, rawLen - hFrom) && insertThrough(zone, body)) {
+        refreshLines(zone, from, to);
+        return true;
+      }
     }
     reportRange({ why: "no-exact-range", from, to, len: Math.max(0, to - from), hFrom, hTo, rawLen, markers: table ? table.markers : 0 });
   }
@@ -816,6 +822,40 @@ function lineAttrsAt(zone, hostOffset) {
     const attrs = line.getLineAttributes();
     return attrs && typeof attrs.toMap === "function" ? attrs.toMap() : (attrs || null);
   } catch { return null; }
+}
+
+/**
+ * Make the host rebuild the lines this write touched.
+ *
+ * `ContentState.apply` notifies the views, and for most text that is enough. But a line that carries
+ * a MARKER (`lmkr`) is re-rendered from its own line state, and a write inside it does not rebuild
+ * that state - measured live 2026-12-12 00:51: `dw` deleted "is " in the model while the document
+ * kept "this is a test", and every later gesture then saw the two disagree. The host's own call for
+ * this is `_forceRefresh(zoneId, lineIndexes)`, so we make it after every model write.
+ *
+ * Returns true when the call was made. A build without it keeps the old behaviour: text that
+ * repaints on its own still works, and a line that needed rebuilding shows up as a disagreement,
+ * which the adapter reports instead of papering over.
+ */
+function refreshLines(zone, visibleFrom, visibleTo) {
+  try {
+    const content = zone.host.getContentState();
+    if (typeof content._forceRefresh !== "function") return false;
+    const raw = modelTextOf(zone) || "";
+    const table = markerTable(zone, raw);
+    const a = table.markers > 0 ? hostOffsetOf(table, visibleFrom) : visibleFrom;
+    const b = table.markers > 0 ? hostOffsetOf(table, visibleTo) : visibleTo;
+    const lineOf = (offset) => {
+      const point = zone.state.offsetToPoint(offset);
+      return point && typeof point.line === "number" ? point.line : 0;
+    };
+    const first = lineOf(Math.min(a, b));
+    const last = lineOf(Math.max(a, b));
+    const want = [];
+    for (let i = Math.max(0, first - 1); i <= last + 1; i++) want.push(i);
+    content._forceRefresh(zone.zoneId, want);
+    return true;
+  } catch { return false; }
 }
 
 /**

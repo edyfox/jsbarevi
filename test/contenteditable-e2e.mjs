@@ -1988,6 +1988,17 @@ async function main() {
         await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
       check("...through the host's own changeset",
         await evaluate(kPage, `window.driverLog.includes("insertData")`), true);
+      // THE LIVE 00:51 FAILURE: a delete inside a MARKER-bearing line applied in the model and the
+      // document kept the old text, because the line was never rebuilt. Every model write now asks
+      // the host to refresh the lines it touched.
+      await evaluate(kPage, `window.setLines(["aaa","bbb","ccc","this is a test"]); window.driverLog.length = 0`);
+      check("a delete inside a marked line is accepted",
+        await evaluate(kPage, `window.driver.deleteRange(window.editor, 17, 20)`), true);
+      check("...and the host was asked to rebuild the lines it touched",
+        await evaluate(kPage, `window.driverLog.includes("refresh")`), true);
+      check("...so the document is the one the model has",
+        await evaluate(kPage, "window.readDriver()"), "aaa\nbbb\nccc\nthis a test");
+      await evaluate(kPage, `window.setLines(["aaa","ccc"])`);   // back to what the caret cases expect
       // The caret on a marked document: visible 4 is MODEL 5, because the first line carries a
       // marker character the document does not. Both halves move together or neither does.
       check("the exact caret lands in the host's space on a marked line",
