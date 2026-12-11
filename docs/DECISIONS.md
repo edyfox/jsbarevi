@@ -1588,3 +1588,54 @@ cannot express. The remaining security hole is that `read` falls back to the DOM
 disagree, so a text edit's verification can be a display verdict; making it strictly model-only
 means refusing edits on a disagreeing field, which is what made the composer dead in 0.12.0. That
 is a policy choice for the reporter, not a thing to slip in.
+
+**Is `o`/`O` fixable at all? Yes — the host has a structural break, and we never used it (0.12.6).**
+
+Read out of the containers (`messenger.asar`, the editor's input handler). The app's OWN Return key:
+
+```js
+_handleReturnKey(e) {
+  const n = editor.getContentState();
+  const zoneId = n.getActiveZone().getZoneId();
+  const { start, len } = editor.selection.getSelection().toPosition();
+  const lineIndex = editor.selection.getSelection().start.line;
+  const attrs = n.getZoneState(zoneId).getLine(lineIndex).getLineAttributes().toMap();
+  ...
+  new Changeset({ zoneId }).retain(start).delete(len).insertEnter().insertLineMarker(attrs);
+  this._apply(changeset, { type: Return });
+}
+```
+
+A paragraph break is **`insertEnter()` plus `insertLineMarker(lineAttributes)`** — a structural op
+and the line's attributes — not a text `"\n"`. `insertData(text)` builds
+`retain(start).delete(len).insert(text)` only, which is why our breaks produced a line with no
+marker: a structurally different document, and the likely origin of the marker anomalies we have
+been chasing all evening.
+
+**So the answer is not "deeper hacking is required" — we are already at the model.** What we have
+been missing is the *right op* in it. That reframes the ban: the 0.11.12 verdict ("one break does
+not produce the text plus one newline") was measured through the broken DOM projection, with the
+phantom-line ruler and, after tonight, without the marker table. It is not trustworthy evidence
+about `insertEnter`.
+
+**Reachability is the open question, and it is now measurable read-only.** The host resolves
+classes through `editor.modulesContainer.get(...)` (it uses it for `Range`), so `larkModelMap`
+now enumerates that container and reports any prototype carrying `insertEnter` /
+`insertLineMarker` / `retain+delete`, plus `getLineAttributes().toMap()` for the first line:
+
+```
+lark-model-map {…,"structural":{"keys":N,"hits":["…+enter+marker+retain"]},"lineAttrs":[…]}
+```
+
+- `hits` non-empty → the Changeset class is reachable and the app's own Return can be reproduced
+  verbatim, with the line attributes.
+- `hits` empty but `keys` large → the registry hides the class; the alternatives are a delta
+  instance's constructor (`line._getDelta()`), or composing through
+  `editor.modulesContainer` by enum, or the plugin hook `editorWillDoReturnKey` (a delta a plugin
+  can fill in, then composed exactly as the host composes it).
+- `no-container` → the registry is not exposed on this build, and the structural path needs a
+  deeper hook after all.
+
+Nothing changed in behaviour: `breakEdits` stays false, `o`/`O` still refuse, and this release only
+adds the read-only discovery so the next run answers the reachability question instead of arguing
+about it.

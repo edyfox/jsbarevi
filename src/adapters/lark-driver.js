@@ -749,6 +749,42 @@ export function larkModelMap(node) {
     const p = r && r.toPosition && r.toPosition();
     if (p) sel = { start: p.start, len: p.len, zone: String(p.zoneId || "").slice(0, 8) };
   } catch { /* ignore */ }
+
+  // STRUCTURAL API DISCOVERY, read-only. The host's own Return key is
+  //   retain(start).delete(len).insertEnter().insertLineMarker(lineAttributes)
+  // (`_handleReturnKey`, messenger.asar) - a structural break PLUS the line's attributes, not a
+  // text newline. So the question that decides whether o/O has a proper fix is whether that class
+  // is reachable from the page. `editor.modulesContainer` is how the host itself resolves classes
+  // (`get(m.i.Range)`), so enumerate it and look for the prototype that carries insertEnter.
+  let structural = null;
+  try {
+    const mc = host && host.editor && host.editor.modulesContainer;
+    if (!mc) structural = "no-container";
+    else {
+      const keys = typeof mc.keys === "function" ? [...mc.keys()] : Object.keys(mc);
+      const get = (k) => (typeof mc.get === "function" ? mc.get(k) : mc[k]);
+      const hits = [];
+      for (const k of keys) {
+        let Ctor = null;
+        try { Ctor = get(k); } catch { Ctor = null; }
+        const proto = Ctor && Ctor.prototype;
+        if (!proto) continue;
+        const enter = typeof proto.insertEnter === "function";
+        const marker = typeof proto.insertLineMarker === "function";
+        const range = typeof proto.retain === "function" && typeof proto.delete === "function";
+        if (enter || marker) hits.push(String(k).slice(0, 14) + (enter ? "+enter" : "") + (marker ? "+marker" : "") + (range ? "+retain" : ""));
+      }
+      structural = { keys: keys.length, hits: hits.slice(0, 6) };
+    }
+  } catch (e) { structural = "threw:" + String((e && e.message) || e).slice(0, 40); }
+
+  let lineAttrs = null;
+  try {
+    const l0 = zone && zone.state.getLine(0);
+    const a = l0 && typeof l0.getLineAttributes === "function" ? l0.getLineAttributes() : null;
+    lineAttrs = a && typeof a.toMap === "function" ? Object.keys(a.toMap()).slice(0, 6) : (a ? "no-toMap" : null);
+  } catch { lineAttrs = "threw"; }
+
   return {
     zoneCount: zoneIds.length,
     zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),
@@ -763,7 +799,9 @@ export function larkModelMap(node) {
     agree: ruler.model,
     markers: ruler.table ? ruler.table.markers : 0,
     modelVisible: JSON.stringify(ruler.text).slice(0, 80),
-    lines,
+    structural,
+    lineAttrs,
+    lines: lines.slice(0, 3),
     sel,
   };
 }
