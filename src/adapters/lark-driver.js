@@ -262,7 +262,17 @@ export const larkDriver = {
       return true;
     }
     const ok = modelOn() ? applyRange(el, offset, offset, "\n") : dom.insertParagraphAt(el, offset);
-    lastBreak = { el, offset, after: snapshot() };
+    const after = snapshot();
+    lastBreak = { el, offset, after };
+    // The adapter re-places the caret on the next tick (setTimeout 0), but in this host the
+    // block structure is still settling at that point: reported 2026-12-11, `O` put the caret
+    // two characters into the line BELOW the new one. One delayed write at the SAME offset,
+    // after the structure has settled, is the whole fix. It does NOT read the host's position,
+    // does not dispatch anything, and is skipped if the text has changed since the break - so a
+    // fast typist is never moved and nothing on the caret hot path is touched.
+    setTimeout(() => {
+      try { if (snapshot() === after) dom.setCursorAt(el, offset); } catch { /* host gone */ }
+    }, 40);
     return ok;
   },
   insertAtCursor(text) {
