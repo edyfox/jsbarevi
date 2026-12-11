@@ -37,7 +37,17 @@ export const normalise = (t) => t.replace(/\n$/, "");
 
 /** Run keystrokes in real vim; returns buffer, line and column (1-based). */
 export function runVim(input, keys, { options = {} } = {}) {
+  // One temp dir PER CASE, and it must not survive the case: the differential suite runs hundreds of
+  // cases per pass, and leaving them behind filled /tmp (22,514 directories, measured 2026-12-12).
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jsbarevi-"));
+  try {
+    return runVimIn(dir, input, keys, options);
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+}
+
+function runVimIn(dir, input, keys, options) {
   const file = path.join(dir, "buffer.txt");
   const pos = path.join(dir, "pos.txt");
   const script = path.join(dir, "s.ex");
