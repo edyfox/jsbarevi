@@ -94,14 +94,18 @@ export async function evaluate(session, expression) {
 export async function waitFor(session, expression, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   let last;
+  let error = null;
   while (Date.now() < deadline) {
     try {
       last = await evaluate(session, expression);
       if (last) return last;
-    } catch { /* mid-navigation */ }
+    } catch (e) { error = e; /* mid-navigation, or the page never booted */ }
     await sleep(100);
   }
-  return last;
+  // A TIMEOUT IS NOT A VALUE. Returning `last` let a fixture that never booted fail at the next
+  // assertion with an unrelated message ("window.x is not a function"), which is how a syntax error
+  // in a fixture cost a diagnosis round on 2026-12-12.
+  throw new Error(`waitFor timed out after ${timeoutMs}ms: ${expression}${error ? ` (last error: ${error.message})` : ""}`);
 }
 
 export async function openPage(port, url) {

@@ -1827,3 +1827,35 @@ Cost: 2 entry files (~130 lines together), `glue.js` (the old content script, re
 adapter's three gates collapsed into one policy object. Behaviour is unchanged on both sides — 205
 contenteditable tests, 26 payload tests, and the packaged-extension suite all green — which is the
 only reason to believe a refactor of this size landed rather than moved the problem.
+
+**0.14.1: the structural break worked, then poisoned the model (live, 2026-12-12 00:31).**
+
+First live run of the Lark harness on 0.14.0. `o`/`O` **worked** — `lark-break {"fixed":"ok"}` — and
+then every later gesture refused. The beacons show why:
+
+```
+lark-break {"fixed":"ok", "now":"aaa\nbbb\n\nccc\n"}
+lark-range {"why":"stale-model", "model":"aaa\n*bbb\n*\n*ccc\n", "dom":"aaa\nbbb\n\nccc"}
+```
+
+The break was right; the MODEL then carried a literal `*` on every new line. Two causes, both ours:
+
+1. **`insertLineMarker({})` is not a no-op on every class that has the method.** `lineAttrs` was an
+   empty map, we called it anyway, and on the class we could actually reach (a delta instance's
+   constructor — the module registry exposes only `Range`) it inserts a marker CHARACTER. A line
+   with no attributes must get no call at all.
+2. **The verdict compared the marker-STRIPPED text.** That is exactly the pollution it hid: the
+   visible text was right, so it said "ok". The verdict is now on the RAW model text — our text with
+   exactly one newline inserted at the model offset — so anything the host adds is a mismatch, and
+   the existing repair puts the model back (`setText(before)`) before returning false.
+
+So the gesture can no longer leave a corrupted model: either the raw text is exactly one newline
+longer, or the model is restored and the command is refused.
+
+**What the run also established, and it is the important part:** the structural path is REACHABLE on
+this build. The break applied `insertEnter()` through a delta constructor and the content came out
+exactly right — the class does not have to come from `modulesContainer` (which exposes only `Range`).
+`o`/`O` are not blocked on reachability; they are blocked on this marker detail.
+
+Tests: 211 pass / 0 fail, including `?leak` — a fixture whose break inserts a literal marker
+character, which must be refused, restored, and reported as `mismatch-restored`.

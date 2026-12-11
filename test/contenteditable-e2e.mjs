@@ -629,6 +629,10 @@ const LARK_MODEL_HOST = `<!doctype html>
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
   const noisy = q.has("noisy");
+  // A host that answers insertEnter() by also inserting a literal marker character. Measured live
+  // 2026-12-12 00:31 ("aaa / *bbb / * / *ccc"). It must be caught by the raw verdict and repaired,
+  // never accepted because the visible text looked right.
+  const leak = q.has("leak");
   const zoneId = "zone-a";
   window.driverLog = [];
 
@@ -786,7 +790,12 @@ const LARK_MODEL_HOST = `<!doctype html>
     retain(n) { this.__ops.push({ t: "retain", n }); return this; }
     delete(n) { this.__ops.push({ t: "delete", n }); return this; }
     insert(str) { this.__ops.push({ t: "insert", s: String(str) }); return this; }
-    insertEnter() { this.__ops.push({ t: "enter" }); if (noisy) this.__ops.push({ t: "enter" }); return this; }
+    insertEnter() {
+      this.__ops.push({ t: "enter" });
+      if (noisy) this.__ops.push({ t: "enter" });
+      if (leak) this.__ops.push({ t: "insert", s: "*" });
+      return this;
+    }
     insertLineMarker(attrs) { this.__ops.push({ t: "marker", a: attrs }); return this; }
   }
 
@@ -1899,8 +1908,8 @@ async function main() {
       })()`);
       check("o/O inserts the host's own structural break", JSON.parse(broke).ok, true);
       check("...one newline, in the right place", JSON.parse(broke).after, "aaa\nbbb\n\nccc");
-      check("...and it carried the line's attributes onto the new line",
-        JSON.parse(broke).marker !== null, true);
+      check("...and NO marker op when the line carries no attributes",
+        JSON.parse(broke).marker, null);
       // THE CARET, in the SAME coordinate system as the text. This is the half that historically
       // could only be bought by breaking the other half.
       check("o/O writes the caret in the host's own coordinates",
@@ -1959,6 +1968,14 @@ async function main() {
         await evaluate(kPage, "window.map().markers"), 1);
       check("...while the model text really does carry the extra character",
         await evaluate(kPage, `window.map().raw.includes("*")`), true);
+      // The break happens INSIDE the marked line, which is the only case where there are attributes
+      // to copy. A line with none must get no insertLineMarker call at all (see below): on the class
+      // we can reach, an EMPTY map inserts a literal marker character and poisons the model.
+      await evaluate(kPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"])`);
+      check("a break on a marked line carries its attributes",
+        await evaluate(kPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...and the new line got them",
+        await evaluate(kPage, "window.lineMarkerApplied()"), ["lmkr"]);
       await evaluate(kPage, `window.setLines(["aaa","bbb","ccc"])`);
       check("a cross-line delete on a marked document is still exact",
         await evaluate(kPage, `window.driver.deleteRange(window.editor, 4, 8)`), true);
@@ -2023,6 +2040,26 @@ async function main() {
       check("...while the live document has the edit",
         await evaluate(dPage, "window.modelText()"), "text\n");
       try { dPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // THE LIVE FAILURE, pinned: a break that leaks a marker character. The visible text still looks
+      // right, so a strip-and-compare verdict says "ok" - and every later edit refuses because the
+      // model now holds text the document does not. The verdict is on the RAW model text instead, and
+      // the model is put back.
+      const lPage2 = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?leak`);
+      await waitFor(lPage2, "!!window.ready", 10000);
+      await evaluate(lPage2, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(lPage2, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
+      check("a break that leaks a marker character is refused",
+        await evaluate(lPage2, `window.driver.insertParagraphAt(window.editor, 7)`), false);
+      check("...the model is put back, character for character",
+        await evaluate(lPage2, "window.modelText()"), "aaa\nbbb\nccc\n");
+      check("...and the document reads as it did",
+        await evaluate(lPage2, "window.readDriver()"), "aaa\nbbb\nccc");
+      check("...and it says that it restored",
+        await evaluate(lPage2, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("mismatch-restored"))`), true);
+      try { lPage2.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last

@@ -715,8 +715,13 @@ export const larkDriver = {
       }
       const ok = true;
       const zoneNow = zoneOf(el);
-      const after = zoneNow ? (() => { const r = modelTextOf(zoneNow); if (r === null) return null; const t = markerTable(zoneNow, r); return t.visible; })() : null;
-      if (after === want) {
+      const rawNow = zoneNow ? modelTextOf(zoneNow) : null;
+      const after = zoneNow && rawNow !== null ? markerTable(zoneNow, rawNow).visible : null;
+      // THE VERDICT IS ON THE RAW MODEL TEXT: our text, with exactly one newline inserted at the
+      // model offset. Comparing the marker-stripped text hid exactly the pollution that broke the
+      // gesture live, so a break that adds anything else is a mismatch, repaired below.
+      const wantRaw = raw.slice(0, hostFrom) + "\n" + raw.slice(hostFrom);
+      if (rawNow === wantRaw) {
         reportBreak({ fixed: "ok", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
         return true;
       }
@@ -821,7 +826,12 @@ function applyStructuralBreak(zone, hostOffset, hostLen, attrs) {
       cs.retain(hostOffset);
       if (hostLen) cs.delete(hostLen);
       cs.insertEnter();
-      if (attrs && typeof cs.insertLineMarker === "function") cs.insertLineMarker(attrs);
+      // ONLY when there is something to copy. `insertLineMarker({})` is not a no-op on every class
+      // that has the method: the live run showed it inserting a literal marker character on each new
+      // line ("aaa\n*bbb\n*\n*ccc"), which then reads as text and refuses every later edit.
+      if (attrs && typeof cs.insertLineMarker === "function" && Object.keys(attrs).length > 0) {
+        cs.insertLineMarker(attrs);
+      }
       zone.host.getContentState().apply(cs);
       return { ok: true, via: cand.from };
     } catch { /* try the next route */ }
