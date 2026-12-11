@@ -39,6 +39,8 @@ import { domDriver } from "./contenteditable-driver.js";
 const HOSTS = new WeakMap();
 /** The last paragraph break this driver made: `{el, offset, after}`. See insertParagraphAt. */
 let lastBreak = null;
+/** The `o`/`O` gesture in flight: the break's text, and the caret the adapter asks for next. */
+let pendingBreak = null;
 
 /**
  * The editor instance a Lark composer is driving, found from its own DOM.
@@ -217,7 +219,16 @@ export const larkDriver = {
   // synthetic `selectionchange` events per frame, which fought the user's own selection. A
   // caret is a hint to the host, not a claim that needs proving; the edit paths carry the
   // verification, where a wrong range actually costs text.
-  place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
+  place(el, offset) {
+    // The `o`/`O` gesture: the adapter places the caret immediately after the break, and that is
+    // the only place the INTENDED caret (anchor+1 for `o`, anchor for `O`) is ever stated. Capture
+    // it, so the delayed model write below does not have to guess which of the two this was.
+    if (pendingBreak && pendingBreak.el === el && Date.now() - pendingBreak.at < 400) {
+      pendingBreak.caret = offset;
+    }
+    dom.setCursorAt(el, offset);
+    return true;
+  },
   project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
   // --- ranges -------------------------------------------------------------
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
@@ -264,62 +275,54 @@ export const larkDriver = {
     const ok = modelOn() ? applyRange(el, offset, offset, "\n") : dom.insertParagraphAt(el, offset);
     const after = snapshot();
     lastBreak = { el, offset, after };
-    // The adapter re-places the caret on the next tick (setTimeout 0), but in this host the
-    // block structure is still settling at that point: reported 2026-12-11, `O` put the caret
-    // two characters into the line BELOW the new one, identically for `o`. So the caret is
-    // written once more after the structure settles - and written in the HOST's own terms (see
-    // below) rather than through the DOM. Skipped if the text changed in the meantime, so a
-    // fast typist is never moved, and nothing on the caret hot path does any of this.
+    // The caret after a structural edit, expressed in the HOST's own coordinates.
+    //
+    // A DOM position at a line boundary is what makes this host adjust its model - that is where
+    // the extra empty line came from - so after a break the caret is never written through the
+    // DOM. It is written as `{zoneId, line, offset}`, the coordinate the host stores, using the
+    // two rules its own source states:
+    //
+    //   * `line` counts from the UNTRIMMED text (a trailing empty line is exactly what `o` at the
+    //     end of the document creates, and our trimmed read hides it - that is what made 0.11.5
+    //     address the wrong line and add a blank one);
+    //   * `offset` is `1` on a line that carries a line marker, `0` otherwise, because the host
+    //     clamps `offset <= 0` to the marker: "column 0" IS offset 1 there.
+    //
+    // If the host's line object is unavailable, nothing is written and the content stays safe.
+    const snapshotText = after;
+    pendingBreak = { el, at: Date.now(), caret: null, after: snapshotText };
     setTimeout(() => {
+      const pb = pendingBreak;
+      pendingBreak = null;
       try {
-        if (snapshot() !== after) return;            // the user changed something: hands off
-        // Bounded experiment, at the reporter's request: does the host normalise our caret LATE?
-        //
-        // 0.11.4/0.11.6 read the host's position immediately after placing and cancelled the
-        // delta - which could never fire if the host only moves the caret on its own later tick
-        // (it reads back exactly what we wrote, then normalises). So the reads are staged:
-        // place -> read -> wait -> read -> (correct once) -> read. Two writes maximum, three
-        // reads, and every stage is beaconed so the timing is measured instead of assumed.
-        dom.setCursorAt(el, offset);
+        if (!pb || pb.caret === null) return;
+        if (snapshot() !== pb.after) return;          // the document moved: hands off
         const host = hostEditorOf(el);
         const sel = host && host.editor && host.editor.selection;
-        if (!sel) return;
-        const stage = (tag) => {
-          try {
-            const p = sel.getSelection().toPosition();
-            // What did OUR write actually become in this DOM? Every earlier reading answered
-            // with the host's model position, which is not what the user sees in INSERT mode -
-            // there the visible caret IS the DOM selection. So report the node it landed in too.
-            const s = getSelection();
-            const node = s && s.anchorNode;
-            const dom = node ? {
-              node: node.nodeName,
-              parent: node.parentElement ? String(node.parentElement.className || node.parentElement.nodeName).slice(0, 30) : "-",
-              off: s.anchorOffset,
-              text: String(node.textContent || "").slice(0, 16),
-              siblings: node.parentElement ? node.parentElement.childNodes.length : -1,
-            } : "-";
-            const rep = globalThis.__jsbareviReport;
-            if (rep) rep("lark-caret", JSON.stringify({
-              stage: tag, want: offset, host: { start: p.start, len: p.len }, dom,
-            }));
-            return p;
-          } catch { return null; }
-        };
-        stage("placed");
-        setTimeout(() => {
-          try {
-            if (snapshot() !== after) return;                  // the user typed: hands off
-            const p = stage("settled");
-            if (!p || p.len !== 0 || p.start === offset) return;
-            // The host moved it after we wrote it: cancel the measured delta, once.
-            const delta = p.start - offset;
-            dom.setCursorAt(el, offset - delta);
-            setTimeout(() => {
-              try { if (snapshot() === after) stage("corrected"); } catch { /* host gone */ }
-            }, 80);
-          } catch { /* host gone */ }
-        }, 80);
+        if (!sel || typeof sel.setSelection !== "function") return;
+        const zoneId = (() => {
+          try { const r = sel.getSelection(); return r && r.start ? r.start.zoneId : 0; } catch { return 0; }
+        })();
+        const raw = dom.getFlatText(el);               // UNTRIMMED: the new line is in here
+        let line = 0;
+        for (let i = 0; i < pb.caret && i < raw.length; i++) if (raw.charCodeAt(i) === 10) line++;
+        let offsetInLine = 0;
+        try {
+          const zs = host.getContentState().getZoneState(zoneId);
+          const ln = zs && zs.getLine(line);
+          if (ln && typeof ln.hasLineMarker === "function" && ln.hasLineMarker()) offsetInLine = 1;
+        } catch { /* no line object: assume no marker */ }
+        const at = { zoneId, line, offset: offsetInLine };
+        sel.setSelection({ start: at, end: { zoneId, line, offset: offsetInLine } });
+        if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
+        try {
+          const p = sel.getSelection().toPosition();
+          const rep = globalThis.__jsbareviReport;
+          if (rep) rep("lark-caret", JSON.stringify({
+            stage: "model", want: pb.caret, line, offsetInLine, host: { start: p.start, len: p.len },
+            flatLen: raw.length,
+          }));
+        } catch (e) { /* reporting only */ }
       } catch { /* host gone */ }
     }, 40);
     return ok;

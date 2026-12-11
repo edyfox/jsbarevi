@@ -1237,3 +1237,29 @@ visually right.
 
 Scoped as before: this runs only from `insertParagraphAt`, only after the text is confirmed
 unchanged, and nothing on the caret hot path reads or corrects anything.
+
+**`o`/`O`: the caret can only be written in the host's own coordinates (0.11.9).**
+
+Every DOM-side attempt traded content for caret, and the reporter put it exactly: "even taking the
+extra newline into consideration, the position is just +1 wrong" — i.e. the correction moved the
+caret one step and paid a line for it. The reason is structural: the `o`/`O` caret target IS a
+block boundary, and a DOM position at a boundary makes this host **adjust its model** (that is
+where the extra empty line comes from). So no offset of a DOM position can be correct there.
+
+The host's own source states the coordinate system, so the caret is written in it:
+
+```js
+t.offset = Math.min(line.getModelText().length - 1, t.offset)
+t.offset <= 0 && (t.offset = +!!line.hasLineMarker())   // "column 0" is offset 1 on a marker line
+```
+
+- `line` is counted from the **untrimmed** text. A trailing empty line is exactly what `o` at the
+  end of the document creates, and the trimmed read hides it — that is what made 0.11.5 address
+  the wrong line and add a blank one.
+- `offset` is `1` when the line reports `hasLineMarker()`, else `0` — asked of the host, not assumed.
+- The intended caret (anchor+1 for `o`, anchor for `O`) is captured from the adapter's own `place()`
+  call rather than inferred in the driver.
+
+If the host's line object is unavailable, nothing is written and the content stays safe. That
+ordering is deliberate: content first, caret second, and a caret write is never allowed to be the
+thing that changes the document.
