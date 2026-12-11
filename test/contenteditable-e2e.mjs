@@ -1468,6 +1468,32 @@ async function main() {
       try { nPage.close(); } catch { /* ignore */ }
     }
 
+    // o / O: the host owns the paragraph break, and the model path must not fake it. A
+    // newline pushed through insertData lands as a CHARACTER, so the adapter's read-back does
+    // not see the block it asked for, tries "mid-block split needs two", and inserts a second
+    // one - which is the "messed up the text area" report from 2026-12-11.
+    {
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkdriver`);
+      await waitFor(oPage, "!!window.ready", 10000);
+      await evaluate(oPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      const lines = () => evaluate(oPage, `window.handle.adapter.engine.hostText.split("\\n").length`);
+      const before = await lines();
+      await typeKeys(oPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(oPage, "o");
+      await sleep(250);
+      check("o opens exactly one line, not two", await lines(), before + 1);
+      // The diff that follows a structural edit may legitimately go through the model (it is a
+      // text change); what must NOT happen is the paragraph break itself being faked, which is
+      // what produced two breaks and a mangled composer. So assert the text is stable instead.
+      const once = await evaluate(oPage, `window.handle.adapter.engine.hostText`);
+      await sleep(250);
+      check("...and the text settles instead of growing a second break",
+        await evaluate(oPage, `window.handle.adapter.engine.hostText`), once);
+      try { oPage.close(); } catch { /* ignore */ }
+    }
+
     // The witness for why the driver fires `selectionchange`: the same host, the same edit,
     // WITHOUT the sync — the range silently becomes the stale one the host still holds.
     {

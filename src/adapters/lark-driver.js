@@ -179,8 +179,13 @@ export const larkDriver = {
     return applyRange(el, offset, offset, text);
   },
   insertParagraphAt(el, offset) {
-    if (!modelOn()) return dom.insertParagraphAt(el, offset);
-    return applyRange(el, offset, offset, "\n");
+    // NOT through the model, deliberately (measured 2026-12-11, `o`/`O` in the live composer:
+    // "it messed up the text area"). `insertData` carries a TEXT change; a newline in its
+    // payload lands as a character, not as a host line, so the adapter's read-back does not
+    // see the block it asked for, tries the "mid-block split needs two" path, and inserts a
+    // second one. The host's own paragraph break is the operation it actually has, so use it
+    // and let verify-after-write judge the result like any other structural edit.
+    return dom.insertParagraphAt(el, offset);
   },
   insertAtCursor(text) {
     if (!modelOn()) return domDriver.insertAtCursor(text);

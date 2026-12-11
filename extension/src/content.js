@@ -355,6 +355,9 @@ function hostDriverFor(name) {
 // answer the driver uses. Publishing the function rather than a second walk is what keeps
 // the probe honest about the thing it measures.
 globalThis.jsbareviHostEditor = hostEditorOf;
+// ...and the driver itself, so a measurement can use the SAME read/project the edits use
+// instead of a second copy of the offset arithmetic. Nothing in production reads this.
+globalThis.jsbareviHostDriver = larkDriver;
 
 /** One field, one adapter, one UI. Attaching twice would mean two engines. */
 function attachField(el) {

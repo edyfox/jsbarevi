@@ -369,33 +369,62 @@ function main() {
     // The battery assumes it starts from an empty composer, and in "force" mode it starts
     // from whatever the user had — so capture that first and put it back at the end. A
     // measurement must not cost someone their draft.
+    // Build strings with String.fromCharCode instead of escape sequences: this whole payload
+    // is one template literal, so an escape written here is interpreted by the GENERATOR.
+    var NL = String.fromCharCode(10);
+    // Trailing empty lines are the composer's padding, not content. Truncate by code point
+    // (10 = newline) rather than with a regex: an escape written here would be interpreted by
+    // the generator, and this file is one template literal.
+    var norm = function () {
+      var out = readNow();
+      var end = out.length;
+      while (end > 0 && out.charCodeAt(end - 1) === 10) end--;
+      return out.slice(0, end);
+    };
+    var blocks = function () {
+      try {
+        return Array.prototype.map.call(el.children, function (c) {
+          return c.tagName + "." + String(c.className || "").slice(0, 18);
+        }).slice(0, 8);
+      } catch (e) { return ["-"]; }
+    };
+    var driver = globalThis.jsbareviHostDriver;
     var saved = readNow();
-    probeReport("lark-model-saved", JSON.stringify({ len: saved.length, text: saved.slice(0, 60) }));
+    probeReport("lark-model-saved", JSON.stringify({
+      len: saved.length, text: saved.slice(0, 60), blocks: blocks(),
+    }));
+    // What this battery is for, in one line: dw / x / dd / p landed cleanly in the live host
+    // and o / O damaged the composer, while u misbehaved. Both of those need a LINE, not a
+    // character, so the questions are (a) does the model make real lines out of a newline,
+    // (b) where does our flat offset sit in the host's own offset space across lines, and
+    // (c) how fast does the repaint land, since verify-after-write reads immediately.
     var jobs = [
-      // Isolate the sync question: place a caret, fire the event, and read the host's own
-      // position. No edit happens in this step, so the ONLY thing that can change pos is the
-      // host having absorbed the projection.
-      { name: "project-only", want: saved, go: function () { select(0, 0); } },
-      { name: "project-and-sync", want: saved, go: function () { select(0, 0); sync(); } },
-      // Seed a known string, then act on a genuine RANGE — the case that has never worked.
-      { name: "seed", want: "abcdef", go: function () {
-        select(0, 4000); sync(); host.insertData(""); select(0, 0); sync(); host.insertData("abcdef");
+      { name: "clear", want: "", go: function () { select(0, 4000); sync(); host.insertData(""); } },
+      { name: "seed-3-lines", want: "aaa" + NL + "bbb" + NL + "ccc", go: function () {
+        select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
       } },
-      { name: "range-select-2-4", want: "abcdef", go: function () { select(2, 4); sync(); } },
-      { name: "replace-2-4", want: "abXYef", go: function () { host.insertData("XY"); } },
-      { name: "delete-0-2", want: "XYef", go: function () { select(0, 2); sync(); host.insertData(""); } },
-      { name: "delete-backward-1", want: "Xef", go: function () { select(1, 2); sync(); host.insertData(""); } },
-      // Put the composer back the way it was found. The draft is restored as plain text; the
-      // zero-width line padding is not, because it is layout, not content.
-      { name: "restore", want: saved, go: function () {
-        select(0, 4000); sync(); host.insertData(saved);
+      // mapping only: a selected range at each line start, so posAfter shows where the host
+      // thinks that is. No edit, so nothing can move it except the projection itself.
+      { name: "map-offset-4", want: null, go: function () { select(4, 5); sync(); } },
+      { name: "map-offset-8", want: null, go: function () { select(8, 9); sync(); } },
+      // the multi-line range: this is the shape u and dd-undo produce
+      { name: "replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
+        select(4, 7); sync(); host.insertData("XY");
       } },
+      // the structural case: the host paragraph break the driver now delegates to o/O
+      { name: "paragraph-at-3", want: null, go: function () {
+        select(0, 4000); sync(); host.insertData("aaabbb");
+        select(3, 3); sync();
+        driver.insertParagraphAt(el, 3);
+      } },
+      { name: "restore", want: saved, go: function () { select(0, 4000); sync(); host.insertData(saved); } },
     ];
     var run = function () {
       var job = jobs.shift();
       if (!job) {
         probeReport("lark-model-done", JSON.stringify({
-          restored: readNow() === saved, savedLen: saved.length, final: readNow().slice(0, 60),
+          restored: readNow() === saved, savedLen: saved.length,
+          final: readNow().slice(0, 60), blocks: blocks(),
         }));
         return;
       }
@@ -403,14 +432,20 @@ function main() {
       var outcome = "ok";
       try { job.go() } catch (e) { outcome = "threw: " + String(e && e.message || e) }
       var mid = pos();
+      // Repaint latency: verify-after-write reads the document as soon as the driver returns
+      // true, so a host that paints a tick later would report a good edit as reverted.
+      var lat = {};
+      [0, 16, 50, 200].forEach(function (t) {
+        setTimeout(function () { lat["t" + t] = readNow().slice(0, 24); }, t);
+      });
       setTimeout(function () {
         probeReport("lark-model-step", JSON.stringify({
           step: job.name, outcome: outcome, want: job.want,
-          dom: readNow().slice(0, 60), posBefore: before, posAfter: mid,
-          applied: readNow() === job.want,
+          dom: readNow().slice(0, 60), blocks: blocks(), posBefore: before, posAfter: mid, lat: lat,
+          applied: job.want === null ? null : norm() === job.want,
         }));
         run();
-      }, 400);
+      }, 450);
     };
     run();
   };
