@@ -273,31 +273,41 @@ export const larkDriver = {
     setTimeout(() => {
       try {
         if (snapshot() !== after) return;            // the user changed something: hands off
-        // Back to the delta the host actually reports (0.11.4 behaviour): the host-position
-        // experiment below was reverted because it changed the CONTENT for `o`, and content
-        // beats caret every time.
+        // Bounded experiment, at the reporter's request: does the host normalise our caret LATE?
         //
-        // Why it changed content: the line number was computed from our flat read, which TRIMS
-        // trailing empty lines. For `o` at the end of the document the line that was just
-        // created is exactly such a line - invisible to the trimmed text - so the caret was
-        // addressed to the last REAL line, and the host normalised that into an extra blank line.
-        // Two rulers again: the trim says the document ends at the last non-empty line, the host
-        // says it ends one line later.
+        // 0.11.4/0.11.6 read the host's position immediately after placing and cancelled the
+        // delta - which could never fire if the host only moves the caret on its own later tick
+        // (it reads back exactly what we wrote, then normalises). So the reads are staged:
+        // place -> read -> wait -> read -> (correct once) -> read. Two writes maximum, three
+        // reads, and every stage is beaconed so the timing is measured instead of assumed.
         dom.setCursorAt(el, offset);
         const host = hostEditorOf(el);
         const sel = host && host.editor && host.editor.selection;
         if (!sel) return;
-        const p = sel.getSelection().toPosition();
-        if (p.len === 0 && p.start !== offset) dom.setCursorAt(el, offset - (p.start - offset));
-        // Read-only, for the next diagnosis: what we asked for and what the host says it has.
-        try {
-          const q = sel.getSelection().toPosition();
-          const rep = globalThis.__jsbareviReport;
-          if (rep) rep("lark-caret", JSON.stringify({
-            want: offset, flatLen: trimTrailingEmpties(dom.getFlatText(el)).length,
-            host: { start: q.start, len: q.len },
-          }));
-        } catch (e) { /* reporting only */ }
+        const stage = (tag) => {
+          try {
+            const p = sel.getSelection().toPosition();
+            const rep = globalThis.__jsbareviReport;
+            if (rep) rep("lark-caret", JSON.stringify({
+              stage: tag, want: offset, host: { start: p.start, len: p.len },
+            }));
+            return p;
+          } catch { return null; }
+        };
+        stage("placed");
+        setTimeout(() => {
+          try {
+            if (snapshot() !== after) return;                  // the user typed: hands off
+            const p = stage("settled");
+            if (!p || p.len !== 0 || p.start === offset) return;
+            // The host moved it after we wrote it: cancel the measured delta, once.
+            const delta = p.start - offset;
+            dom.setCursorAt(el, offset - delta);
+            setTimeout(() => {
+              try { if (snapshot() === after) stage("corrected"); } catch { /* host gone */ }
+            }, 80);
+          } catch { /* host gone */ }
+        }, 80);
       } catch { /* host gone */ }
     }, 40);
     return ok;
