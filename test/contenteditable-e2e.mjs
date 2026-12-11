@@ -1191,6 +1191,40 @@ async function main() {
       try { oPage.close(); } catch { /* ignore */ }
     }
 
+    // ---- a TAB leave: deliberate, and the CARET comes back too ------------------
+    // The reported gesture had no pointer press in the document at all (`pointerAge: null`
+    // in the trace): the keyboard walked away with Tab. And Chromium parks the caret at
+    // offset 0 when the field is focused again, so "the way it was left" must include the
+    // position, or the next keystroke lands at the start of the text.
+    {
+      const tPage = await openPage(chromePort, `http://127.0.0.1:${port}/adopt`);
+      await waitFor(tPage, "!!window.ready", 10000);
+      await evaluate(tPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await typeKeys(tPage, "<Escape>");
+      await typeKeys(tPage, "0");
+      await typeKeys(tPage, "lllll");
+      await typeKeys(tPage, "i");
+      const caretBefore = await evaluate(tPage, "window.handle.engine.cursor");
+      check("cursor parked mid-text before the Tab leave", caretBefore, 5);
+      await evaluate(tPage, `(() => {
+        const el = document.getElementById("editor");
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+        el.blur();
+        window.dispatchEvent(new Event("blur"));
+        el.focus();
+      })()`);
+      await sleep(250);
+      check("a TAB leave comes back in INSERT", await evaluate(tPage, "window.handle.engine.mode"), "INSERT");
+      check("...with the caret where it was left",
+        await evaluate(tPage, "window.handle.engine.cursor"), caretBefore);
+      await typeKeys(tPage, "X");
+      await sleep(150);
+      check("...so the next keystroke lands where the user was",
+        await evaluate(tPage, "window.flat()"), "alphaX beta gamma\ndelta");
+      try { tPage.close(); } catch { /* ignore */ }
+    }
+
     // ---- the driver seam ---------------------------------------------------
     {
       const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/driver`);

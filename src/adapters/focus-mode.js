@@ -41,7 +41,10 @@ export function modeToReturn(engine) {
  *     browser chrome. Measured 2026-12-11: a composer left by clicking another window came
  *     back in NORMAL although it was left in INSERT ("shouldn't it remain what it was"). The
  *     old test was the pointer press alone, so a leave by leaving the window looked exactly
- *     like a key-driven blur.
+ *     like a key-driven blur;
+ *   * TAB, the keyboard walking away. Same measurement, second round: the composer's document
+ *     had no pointer press in it AT ALL (`pointerAge: null`), the leave came from the
+ *     keyboard, and the content script's trace already said `(Tab, leaving)`.
  *
  * NOT deliberate: a key-driven blur. That is usually another extension taking the Escape,
  * and restoring INSERT there undoes what the user asked for. `handleEscape` clears the
@@ -52,9 +55,14 @@ export function modeToReturn(engine) {
  * unfocused tab into a deliberate leave — and would quietly falsify the tests that model a
  * key-driven blur.
  */
-export function deliberateLeave({ pointerAt = 0, pointerInside = false, windowBlurAt = 0, now = Date.now() } = {}) {
+export function deliberateLeave({ pointerAt = 0, pointerInside = false, windowBlurAt = 0, tabAt = 0, now = Date.now() } = {}) {
   if (pointerAt && now - pointerAt < 400 && !pointerInside) return true;
-  return !!windowBlurAt && now - windowBlurAt < 500;
+  if (windowBlurAt && now - windowBlurAt < 500) return true;
+  // Tab: the keyboard walking away from the field. The content script already exempts it
+  // from the "this was a swallowed Escape" correction for the same reason; the adapters
+  // did not, so a Tab-leave came back in NORMAL (measured 2026-12-11: no pointer press had
+  // ever happened in that document, so the leave had no pointer signal at all).
+  return !!tabAt && now - tabAt < 400;
 }
 
 /**

@@ -1153,6 +1153,10 @@ console.log("\n\x1b[1mleaving a field: deliberate, or taken?\x1b[0m");
     deliberateLeave({ windowBlurAt: now - 120, now }), true);
   eq("...but a stale window blur is not",
     deliberateLeave({ windowBlurAt: now - 5000, now }), false);
+  eq("TAB is the keyboard walking away",
+    deliberateLeave({ tabAt: now - 100, now }), true);
+  eq("...but a stale Tab is not",
+    deliberateLeave({ tabAt: now - 5000, now }), false);
   eq("a key-driven blur is not a leave",
     deliberateLeave({ now }), false);
   eq("nothing recorded at all is not a leave",

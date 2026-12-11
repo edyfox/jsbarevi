@@ -85,6 +85,9 @@ export class TextareaAdapter {
     // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
     // is the only shape with no pointer event (see focus-mode.js).
     this._windowBlurAt = 0;
+    // When TAB last moved the focus: the keyboard leaving is deliberate too, and it carries
+    // neither a pointer press nor a window blur (see focus-mode.js).
+    this._lastTabAt = 0;
     this._bound = {
       keydown: (e) => this._onKeydown(e),
       input: () => this.syncFromHost(),
@@ -150,7 +153,8 @@ export class TextareaAdapter {
       },
       focus: () => {
         this.el.style.caretColor = "";
-        const remembered = this._returnMode || this._modeFromBlur();
+        const moment = this._modeFromBlur();
+        const remembered = this._returnMode || (moment ? moment.mode : null);
         this._returnMode = null;
         applyReturnedMode(this.engine, remembered);
         this._emitMode();
@@ -218,8 +222,9 @@ export class TextareaAdapter {
       pointerAt: moment.pointerAt,
       pointerInside: moment.pointerInside,
       windowBlurAt: this._windowBlurAt,
+      tabAt: this._lastTabAt,
     });
-    return deliberate ? moment.mode : null;
+    return deliberate ? moment : null;
   }
 
   destroy() {
@@ -714,6 +719,8 @@ export class TextareaAdapter {
     // INSERT, which the focus reclaim then restores. Escape "just moved the cursor left"
     // was exactly this (measured live, 2026-11-24).
     if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; this._blurMoment = null; }
+    // Noted before any target check: a Tab the host took still means the user walked away.
+    if (e.key === "Tab") this._lastTabAt = Date.now();
     // Ownership: the listener is on WINDOW (capture), so every attached field sees every
     // keystroke on the page. Without this, typing into one field would also feed the
     // engine of every other attached field — including our own command line.

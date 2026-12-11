@@ -368,6 +368,17 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**TAB, and the caret, on a deliberate return (2026-12-12, 0.8.6).** The third round: the trace
+from the reporter's window said `blur-return {"mode":"INSERT","pointerAge":null,
+"windowBlurAge":59001,"deliberate":false}` — INSERT was there to restore, but `pointerAge: null`
+means **no pointer press had ever happened in that document**: the leave came from the keyboard,
+and the content script's own trace already said `(Tab, leaving)`. Tab is now a deliberate-leave
+signal everywhere (the guard had it; the adapters did not), and the moment carries the **cursor**
+too: Chromium parks the caret at offset 0 on the way back in, and adopting it moved the insertion
+point to the start of the text on every return. "The way it was left" is the mode AND the
+position — the same rule the 2026-12-01 CARET fix established for the focus guard, applied to the
+deliberate-return path.
+
 **The GUARD was the one forcing NORMAL (2026-12-12, 0.8.5).** Two adapter-level fixes did
 nothing in the field, and the trace from the reporter's own window said why: `blur-return
 {"mode":"NORMAL"}` — the engine was *already* NORMAL when it blurred. The content script's

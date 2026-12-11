@@ -156,6 +156,9 @@ export class ContenteditableAdapter {
     // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
     // is the only shape with no pointer event (see focus-mode.js).
     this._windowBlurAt = 0;
+    // When TAB last moved the focus: the keyboard leaving is deliberate too, and it carries
+    // neither a pointer press nor a window blur (see focus-mode.js).
+    this._lastTabAt = 0;
 
     this._bound = {
       // Keydown on the DOCUMENT in the capture phase: the host's own handler may be
@@ -276,11 +279,11 @@ export class ContenteditableAdapter {
    * the window, click back, and the previous message reappeared (the click was the writer,
    * through `_commit`).
    */
-  _adoptDocument() {
+  _adoptDocument({ keepCursor = false } = {}) {
     if (this._destroyed || this._draining || this._typing || this.engine.prompt) return;
     const text = this.driver.read(this.el);
     if (text === this.engine.hostText) return;
-    const at = this.driver.cursor(this.el);
+    const at = keepCursor ? this.engine.cursor : this.driver.cursor(this.el);
     this.engine.applyHostEdit(fromField(text), Number.isFinite(at) ? at : 0);
     this._lastText = this.engine.hostText;
     traceState("adopt-document", { domLen: text.length, bufLen: this.engine.hostText.length });
@@ -653,6 +656,7 @@ export class ContenteditableAdapter {
       pointerAt: moment.pointerAt,
       pointerInside: moment.pointerInside,
       windowBlurAt: this._windowBlurAt,
+      tabAt: this._lastTabAt,
     });
     // Which signal was actually there, and how old it was: the difference between "the user
     // left by leaving the window" and "a host ate the Escape" is exactly this line, and a
@@ -663,7 +667,7 @@ export class ContenteditableAdapter {
       windowBlurAge: this._windowBlurAt ? Date.now() - this._windowBlurAt : null,
       deliberate,
     });
-    return deliberate ? moment.mode : null;
+    return deliberate ? moment : null;
   }
 
   _onBlur() {
@@ -680,6 +684,9 @@ export class ContenteditableAdapter {
     // app blurs the FIELD first), so "the window lost focus" is not knowable here.
     this._blurMoment = {
       mode: modeToReturn(this.engine),
+      // The position too: the browser parks the caret at offset 0 on the way back in, so
+      // "the way it was left" cannot be read from the document.
+      cursor: this.engine.cursor,
       pointerAt: this._lastPointerAt,
       pointerInside: this._lastPointerInside,
     };
@@ -696,14 +703,47 @@ export class ContenteditableAdapter {
   }
 
   _onFocus() {
-    const remembered = this._returnMode || this._modeFromBlur();
+    const moment = this._returnMode ? { mode: this._returnMode, cursor: null } : this._modeFromBlur();
+    const remembered = moment ? moment.mode : null;
     this._returnMode = null;
     applyReturnedMode(this.engine, remembered);
     // Coming back into the field: whatever the document says now is the truth. This is the
     // other half of the 2026-12-11 resurrection: the blur left the buffer holding a message
     // the host had already cleared, and the next write put it back.
-    this._adoptDocument();
+    //
+    // ...but on a DELIBERATE return the document does not get to dictate the caret.
+    // Chromium parks it at offset 0 when the field is focused again after a keyboard leave
+    // (Tab) or a re-render, so adopting it moved the cursor to the start of the text on
+    // every return — reported 2026-12-11 with the mode bug, and just as bad on its own.
+    // "The way it was left" is the mode AND the position.
+    this._adoptDocument({ keepCursor: !!moment });
+    // The remembered cursor, not `engine.cursor`: the browser's caret write on the way in
+    // reaches the engine through selectionchange before this runs.
+    if (moment) this._restoreCursor(moment.cursor);
     this._emitMode();
+  }
+
+  /**
+   * Put OUR caret back after a deliberate return, and ignore the host's echo of it.
+   *
+   * The same machinery `reclaimFocus()` uses, except it also applies in INSERT: there the
+   * host owns the caret while you type, but returning to a field must not silently move the
+   * insertion point to the beginning of the text.
+   */
+  _restoreCursor(at) {
+    const put = () => {
+      if (document.activeElement !== this.el) return;
+      this._ignoreSelectionUntil = Date.now() + 80;
+      const want = Math.min(Number.isFinite(at) ? at : this.engine.cursor, this.engine.hostText.length);
+      this.driver.place(this.el, want);
+      // ...and say so to the engine, which may have adopted the browser's offset-0 write
+      // through selectionchange before this tick.
+      this.engine.setCursorFromHost(want);
+      this._updateCaret();
+    };
+    this._ignoreSelectionUntil = Date.now() + 150;
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(put);
+    else put();
   }
 
   /**
@@ -747,6 +787,8 @@ export class ContenteditableAdapter {
     // INSERT, which the focus reclaim then restores. Escape "just moved the cursor left"
     // was exactly this (measured live, 2026-11-24).
     if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; this._blurMoment = null; }
+    // Noted before any target check: a Tab the host took still means the user walked away.
+    if (e.key === "Tab") this._lastTabAt = Date.now();
     if (e.__jsbareviSynthetic) return;           // a key WE dispatched (probe or edit)
     const target = e.composedPath?.()[0] ?? e.target;
     if (!(target === this.el || this.el.contains(target))) return;
