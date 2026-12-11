@@ -47,9 +47,9 @@ const PAGE = `<!doctype html>
 <div class="lark-chat-composer"><div id="chat" contenteditable="true" role="textbox">hello world</div></div>
 <div class="lark-chat-composer"><textarea id="chatInput">a textarea in a chat shell</textarea></div>
 <script src="/lark-payload.js"></script>
-<!-- The payload also fetches the LIVE gate config from the beacon server, and the deployed
-     one now refuses edits that delete text (Lark's scope). This test is about the engine, so
-     pin the switch open before any command runs. -->
+<!-- The payload fetches its runtime config from the beacon server. This build points it at a
+     CLOSED port, so the baked config below is the one under test and a live beacon cannot
+     change the result. Pin the deletion switch open anyway: this test is about the engine. -->
 <script>
   Object.defineProperty(globalThis, "__jsbareviDestructiveEdits", { get: () => true, configurable: true });
 </script>
@@ -75,7 +75,10 @@ function build() {
   }));
   try {
     execFileSync(process.execPath, [path.join(ROOT, "tools", "lark-payload.mjs")], {
-      cwd: ROOT, stdio: "inherit", env: { ...process.env, LARK_GATE_CONFIG: cfg },
+      cwd: ROOT, stdio: "inherit",
+      // LARK_BEACON points at a closed port: the page's fetch then fails, the BAKED config
+      // stands, and this suite cannot be flipped by whatever the machine's beacon is serving.
+      env: { ...process.env, LARK_GATE_CONFIG: cfg, LARK_BEACON: "http://127.0.0.1:9" },
     });
   } finally {
     try { fs.unlinkSync(cfg); } catch { /* ignore */ }

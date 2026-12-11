@@ -40,7 +40,10 @@ import { bundleContentScripts } from "./bundle-content.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "lark-payload.js");
 const CONFIG = path.join(ROOT, "..", "..", "_local", "scratchpad", "ext-injection", "config", "lark.json");
-const BEACON = "http://127.0.0.1:8765";
+// Overridable so a TEST never inherits the developer machine's live beacon. That is not
+// hypothetical: flipping `driverEdits` in the running config turned a green payload test red,
+// because the live config overrode the one the test had baked in.
+const BEACON = process.env.LARK_BEACON || "http://127.0.0.1:8765";
 const DEFAULT_CONFIG = {
   enabled: true, gateSelector: "[class*=chat]", logFocus: true,
   // Which write path this host needs. `lark` = apply the change through editor-kit's own
