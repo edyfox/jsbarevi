@@ -815,3 +815,56 @@ that misses).
 Note against "Non-goals, permanently → *a settings popup*": that non-goal is about the engine
 (`:set` is the settings). A per-page deny list cannot be typed into a page you are not attached
 to, so it has to be edited from the extension's own surface — the popup that already exists.
+
+## The write path is a driver, so a host can stop being a guest (2026-12-11)
+
+Provoked by the Lark seam being scoped to navigation + insert + `:q`: what makes Lark
+"poor" is not the injection depth, it is **ownership**. `editor-kit` holds its own document
+model, so every edit we make through the DOM is a guess that the model will accept it, and
+its refusals arrive as silent repaints. Fixing that properly means applying edits through
+*its* pipeline — which is a different write path, not a different engine.
+
+**Decision: the write path of a contenteditable host is an object the host can supply.**
+
+```js
+attach(el, { driver: myDriver })   // default: domDriver = selection + execCommand
+```
+
+The interface is deliberately flat-offset only (`read`, `blocks`, `offsetAt`, `cursor`,
+`place`, `project`, `snapRange`, `snapInsert`, `deleteRange`, `deleteBackwardAt`,
+`backspaceViaKey`, `insertTextAt`, `insertWithBreaks`, `insertParagraphAt`,
+`insertAtCursor`, `caretRect`, `rangeRects`, `capabilities`): every method takes and returns
+offsets into `read(el)` and mutates in place, so a driver never has to hand back a DOM node
+and the adapter never has to know how the edit happened.
+
+**What stayed in the adapter, on purpose:** the diff against the document's CURRENT text, the
+snapshot/markup restore, the `o`/`O` structural entry, the slow one-edit-per-tick drain, and
+the whole verify-after-write policy (`edit-reverted`, `edit-refused`, `edit-blocked`,
+`restore-reverted`). That code has taken months to get right on real hosts, it only ever asks
+"is the text what we said", and a host-specific driver must not be able to weaken it.
+
+**Two capabilities moved with it, and their meaning did not change.** `slowEdits` and
+`destructiveEdits` (`false` = refuse deletions, `"keys"` = synthetic Backspace one per tick)
+used to be page globals read from two places in the hot path. They are now
+`driver.capabilities()`, read **per commit** rather than cached — that is what keeps the
+beacon's "retune and reload the page, no re-patch" promise true. The payload still sets the
+globals; the default driver still interprets them.
+
+Boundary test that matters, not just "tests still pass": a driver that REFUSES an edit must
+leave the host's text alone and produce an error status, never a silent DOM write-around.
+Two of the new cases in `test/contenteditable-e2e.mjs` pin exactly that (`/driver`,
+`/driver?refuse=1`), plus that the adapter actually calls the driver rather than the module
+behind it.
+
+Not covered, deliberately:
+
+- **The textarea adapter.** No host has ever needed a different write path there; it is the
+  browser's own editing pipeline end to end. A driver seam with one implementation and no
+  divergence is ceremony.
+- **When and where to attach.** Focus timing, gate selectors, injection seams and settings
+  are DELIVERY, one layer up (`docs/LAYERS.md`). A pre-load harness that owns the composer
+  instance at construction time belongs there, and it can still pass a driver.
+
+Evidence for the split (measured 2026-12-11, `docs/LAYERS.md`): since 2026-11-25 the engine
+took 1 commit (+13 lines, a Backspace bug) while the host bridge took 18 — the boundary the
+refactor draws is the one the churn already follows.

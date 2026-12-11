@@ -1,11 +1,16 @@
 // Adapter for contenteditable hosts: the composer in a chat app, a rich comment box,
 // `role="textbox"` editors.
 //
-// The DOM work lives in contenteditable-dom.js — ported from Input Vim, which had
-// already solved the flat-text model, the offset ⇄ DOM-position maps and the
-// execCommand edits across six hosts. What is OURS here is the part that is about the
-// engine rather than the DOM: keys, modes, the caret/highlight overlay, and turning a
-// whole-buffer change into the smallest possible host edit.
+// The DOM work lives behind the DRIVER (contenteditable-driver.js → contenteditable-dom.js),
+// ported from Input Vim, which had already solved the flat-text model, the offset ⇄
+// DOM-position maps and the execCommand edits across six hosts. What is OURS here is the
+// part that is about the engine rather than the DOM: keys, modes, the caret/highlight
+// overlay, and turning a whole-buffer change into the smallest possible host edit.
+//
+// The driver is the seam a host with its own document model supplies instead of ours
+// (docs/DECISIONS.md, 2026-12-11). Everything below it is "how a range becomes an edit in
+// THIS app"; everything above it — the diff against the document's current text, the
+// snapshots, the slow drain, the verify-after-write policy — is host-agnostic and stays.
 //
 // The two host differences this adapter exists for:
 //   * the host owns a DOCUMENT, so an edit must be surgical. We diff the engine's new
@@ -24,11 +29,7 @@ import { SelectionHighlight } from "./highlight.js";
 import { attachSession } from "./session.js";
 import { tokenFor, shiftMotionFor } from "./keys.js";
 import { modeToReturn, applyReturnedMode } from "./focus-mode.js";
-import {
-  getFlatText, getBlocks, flatOffsetAt, flatOffsetFromSelection, setCursorAt, projectRange,
-  deleteRange, deleteBackwardAt, backspaceViaKey, insertTextAt, insertWithBreaks, insertParagraphAt,
-  caretRect, rangeRects, snapRange, snapInsert,
-} from "./contenteditable-dom.js";
+import { driverFrom } from "./contenteditable-driver.js";
 
 /**
  * A field-report trace, readable from the DOM instead of a console.
@@ -120,10 +121,13 @@ export class ContenteditableAdapter {
     this.clipboard = opts.clipboard ?? null;
     this.onKeyConsumed = opts.onKeyConsumed;
     this._keysDispatchedByHost = !!opts.keysDispatchedByHost;
+    // How THIS host turns a range into a real edit (see contenteditable-driver.js).
+    // Default: the browser's own pipeline via selection + execCommand.
+    this.driver = driverFrom(opts);
     this.caret = opts.caret === false ? null : new BlockCaret(el, { enabled: opts.caret !== false });
     this.highlight = new SelectionHighlight(el);
 
-    this._lastText = getFlatText(el);
+    this._lastText = this.driver.read(el);
     this._target = this._lastText;
     this._draining = false;
     this._slow = false;
@@ -245,8 +249,7 @@ export class ContenteditableAdapter {
 
   /** Insert a register's text at the host's own insertion point (`<C-r>{register}`). */
   _insertFromRegister(text) {
-    let ok = false;
-    try { ok = document.execCommand("insertText", false, text); } catch { ok = false; }
+    const ok = this.driver.insertAtCursor(text);
     if (!ok) { this.onStatus?.("this editor refused the insert", "error"); return; }
     // The execCommand fires `input`; read the result anyway so a host that suppresses
     // that event still ends up in sync with what its document now says.
@@ -255,8 +258,8 @@ export class ContenteditableAdapter {
 
   syncFromHost(options = {}) {
     const before = this.engine.hostText;
-    const text = getFlatText(this.el);
-    const offset = flatOffsetFromSelection(this.el);
+    const text = this.driver.read(this.el);
+    const offset = this.driver.cursor(this.el);
     this.engine.applyHostEdit(fromField(text), offset);
     const endedVisual = this._afterHostEdit(before, options.fromInput === true);
     if (this.engine.hostText !== text) this._commit();
@@ -353,7 +356,7 @@ export class ContenteditableAdapter {
    * `_commitBody` restores it verbatim, chips and blocks included.
    */
   _snapshotBeforeHostEdit() {
-    const text = getFlatText(this.el);
+    const text = this.driver.read(this.el);
     traceState("snapshot", { len: text.length, blocks: this.el.children.length, snaps: this._snaps.length + 1 });
     this._remember(text, this.el.innerHTML);
   }
@@ -371,7 +374,7 @@ export class ContenteditableAdapter {
   _readbackHostEdit() {
     for (const ms of [0, 80]) setTimeout(() => {
       if (this._destroyed || this._typing || this._draining) return;
-      if (getFlatText(this.el) === this.engine.hostText) return;
+      if (this.driver.read(this.el) === this.engine.hostText) return;
       this.syncFromHost({ fromInput: true, deleted: true });
     }, ms);
   }
@@ -383,8 +386,8 @@ export class ContenteditableAdapter {
     const range = sel.getRangeAt(0);
     if (!this.el.contains(range.startContainer)) return null;
     return {
-      anchor: flatOffsetAt(this.el, sel.anchorNode, sel.anchorOffset),
-      focus: flatOffsetAt(this.el, sel.focusNode, sel.focusOffset),
+      anchor: this.driver.offsetAt(this.el, sel.anchorNode, sel.anchorOffset),
+      focus: this.driver.offsetAt(this.el, sel.focusNode, sel.focusOffset),
       collapsed: range.collapsed,
       button: null,
     };
@@ -419,7 +422,7 @@ export class ContenteditableAdapter {
       // engine's own delete path), so this collapse is the only signal there is. Treating
       // it as a stolen range re-projected the stale anchor over the text that slid up.
       if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
-        if (getFlatText(this.el) !== this.engine.hostText) {
+        if (this.driver.read(this.el) !== this.engine.hostText) {
           this.syncFromHost({ fromInput: true, deleted: true });
           return;
         }
@@ -429,7 +432,7 @@ export class ContenteditableAdapter {
       }
       if (this.engine.mode === Mode.INSERT) {
         // While inserting, the host's insertion point IS the model.
-        this.engine.setText(fromField(getFlatText(this.el)), sel.focus);
+        this.engine.setText(fromField(this.driver.read(this.el)), sel.focus);
         this._lastText = this.engine.hostText;
         return;
       }
@@ -456,7 +459,7 @@ export class ContenteditableAdapter {
     // user drag-selected a line and eight characters of their note disappeared. The
     // document is the authority (`_commitBody` already says so): adopt its text FIRST, so
     // the offsets below index the same string, then take the selection. Never write here.
-    const dom = getFlatText(this.el);
+    const dom = this.driver.read(this.el);
     traceState("visual-from-host", { anchor, head, blocks: this.el.children.length,
       domLen: dom.length, engineLen: this.engine.hostText.length, same: dom === this.engine.hostText });
     if (dom !== this.engine.hostText) {
@@ -501,7 +504,7 @@ export class ContenteditableAdapter {
   _offsetAtPoint(x, y) {
     const pos = document.caretPositionFromPoint?.(x, y);
     if (!pos || !this.el.contains(pos.offsetNode)) return null;
-    return Math.max(0, flatOffsetAt(this.el, pos.offsetNode, pos.offset));
+    return Math.max(0, this.driver.offsetAt(this.el, pos.offsetNode, pos.offset));
   }
 
   _onMouseDown(e) {
@@ -538,7 +541,7 @@ export class ContenteditableAdapter {
         return;
       }
       this._dragRetry = 0;
-      this._lastText = getFlatText(this.el);
+      this._lastText = this.driver.read(this.el);
       const before = this._beforeClick;
 
       if (this.engine.mode === Mode.INSERT && sel.collapsed) {
@@ -590,11 +593,11 @@ export class ContenteditableAdapter {
     if (this.engine.mode !== Mode.VISUAL_LINE) return;
     const sel = this.engine.visualSelection();
     if (!sel) return;
-    const flat = getFlatText(this.el).length;
+    const flat = this.driver.read(this.el).length;
     const from = Math.max(0, Math.min(sel.from, flat));
     const to = Math.max(from, Math.min(sel.to, flat));
     this._expectedSel = { anchor: from, focus: to };
-    projectRange(this.el, from, to);
+    this.driver.project(this.el, from, to);
     this._menuProjection = true;
     this.highlight.clear();
   }
@@ -791,20 +794,19 @@ export class ContenteditableAdapter {
 
   _commitBody() {
     this._commitSeq++;
-    // A host can declare that it needs one edit per tick (`__jsbareviSlowEdits`, set from the
-    // payload's runtime config). Detection alone is too slow to rely on: Lark repaints its
-    // model back SECONDS later, so the 80 ms check never fires and the adapter never learns.
-    if (!this._slow && globalThis.__jsbareviSlowEdits === true) this._slow = true;
-    // `"keys"`: this host only accepts edits through its own key pipeline, so deletions are
-    // dispatched as synthetic Backspaces and must go one per tick.
-    if (!this._slow && globalThis.__jsbareviDestructiveEdits === "keys") this._slow = true;
+    // A host can declare that it needs one edit per tick (the driver's `slowEdits`, which
+    // the default driver reads from `__jsbareviSlowEdits` — set from the payload's runtime
+    // config). Detection alone is too slow to rely on: Lark repaints its model back SECONDS
+    // later, so the 80 ms check never fires and the adapter never learns.
+    const caps = this.driver.capabilities();
+    if (!this._slow && (caps.slowEdits || caps.destructiveEdits === "keys")) this._slow = true;
     const next = this.engine.hostText;
     // The document is the base, not our memory of it. A host that reflows its own DOM between
     // our edits — Google Keep drops a paragraph it has emptied, and fires nothing — leaves the
     // cached text stale, and diffing against a stale base lands the change at the wrong
     // offset: undoing a host delete put the restored line INSIDE the following line, joining
     // them (measured 2026-11-26, and reproducible only once the fixture reflows too).
-    const prev = getFlatText(this.el);
+    const prev = this.driver.read(this.el);
     this._lastText = prev;
     if (next === prev) return;
     const html = this.el.innerHTML;
@@ -839,7 +841,7 @@ export class ContenteditableAdapter {
     const entry = this.engine.insertEntry;
     if (entry && (entry.kind === "o" || entry.kind === "O") && !this._slow) {
       if (this._openLineEntry(entry.kind, prev, next)) {
-        this._lastText = getFlatText(this.el);
+        this._lastText = this.driver.read(this.el);
         this._dispatchInput();
         this._verifySoon();
         return;
@@ -864,14 +866,15 @@ export class ContenteditableAdapter {
     traceState("diff-range", { from, to, del: to - from, ins: JSON.stringify(insert).slice(0, 40),
       prevBlocks: this.el.children.length, prevLen: prev.length, nextLen: next.length });
 
-    // A host can forbid edits that DELETE text (`__jsbareviDestructiveEdits === false`, from
-    // the payload's config). Lark's editor-kit keeps its own model and both accepts and then
-    // re-inserts what we remove, so a deletion there is a fight with no winner — measured
+    // A host can forbid edits that DELETE text (the driver's `destructiveEdits === false`;
+    // the default driver reads it from `__jsbareviDestructiveEdits`, set by the payload).
+    // Lark's editor-kit keeps its own model: it accepts our deletions and then re-inserts
+    // what we removed, so a deletion there is a fight with no winner — measured
     // 2026-11-24: per-tick deletes applied, then the host re-inserted them, 59 deletes in one
     // second. Refuse cleanly instead: no DOM write, no loop, and say why once.
-    if (to > from && globalThis.__jsbareviDestructiveEdits === false) {
+    if (to > from && caps.destructiveEdits === false) {
       globalThis.__jsbareviReport?.("edit-blocked", JSON.stringify({ from, to, insert, prev, next }).slice(0, 900));
-      this._lastText = getFlatText(this.el);
+      this._lastText = this.driver.read(this.el);
       this.engine.setText(fromField(this._lastText), Math.min(this.engine.cursor, this._lastText.length));
       this.onStatus?.("this host blocks edits that delete text — Esc/:q to leave", "error");
       return;
@@ -888,11 +891,11 @@ export class ContenteditableAdapter {
       if (to > from) {
         // A deletion never half-covers an unbreakable element: `x` on a mention deletes the
         // whole mention, because that is the only thing the host can do.
-        const range = snapRange(this.el, from, to);
-        ok = deleteRange(this.el, range.from, range.to);
-        if (ok && insert) ok = insertWithBreaks(this.el, snapInsert(this.el, range.from), insert);
+        const range = this.driver.snapRange(this.el, from, to);
+        ok = this.driver.deleteRange(this.el, range.from, range.to);
+        if (ok && insert) ok = this.driver.insertWithBreaks(this.el, this.driver.snapInsert(this.el, range.from), insert);
       } else if (insert) {
-        ok = insertWithBreaks(this.el, snapInsert(this.el, from), insert);
+        ok = this.driver.insertWithBreaks(this.el, this.driver.snapInsert(this.el, from), insert);
       }
     } finally {
       this._typing = false;
@@ -901,13 +904,13 @@ export class ContenteditableAdapter {
       // The host refused. Do not rewrite its document to force the point: re-read what is
       // really there and say so.
       globalThis.__jsbareviReport?.("edit-refused", JSON.stringify({ from, to, insert, prev, next }).slice(0, 900));
-      this._lastText = getFlatText(this.el);
+      this._lastText = this.driver.read(this.el);
       this.engine.setText(fromField(this._lastText), Math.min(this.engine.cursor, this._lastText.length));
       this.onStatus?.("this editor refused the edit", "error");
       return;
     }
 
-    const actual = getFlatText(this.el);
+    const actual = this.driver.read(this.el);
     this._lastText = actual;
     if (actual !== next) {
       // The host re-styled its own document. Two shapes, and only one of them is a problem:
@@ -974,7 +977,7 @@ export class ContenteditableAdapter {
 
   _verifyNow(seq) {
     {
-      const actual = getFlatText(this.el);
+      const actual = this.driver.read(this.el);
       const expected = this._lastText;
       if (actual === expected) return;
       this._lastText = actual;
@@ -1011,7 +1014,7 @@ export class ContenteditableAdapter {
    * Defer repositioning so ProseMirror's async DOM updates settle."
    */
   _openLineEntry(kind, prev, next) {
-    const blocks = getBlocks(this.el);
+    const blocks = this.driver.blocks(this.el);
     if (blocks.length === 1 && blocks[0] === this.el) return false; // flat host: "\n" IS the line
     const d = diffRange(prev, next);
     if (d.to !== d.from || d.insert !== "\n") return false;        // not a bare newline
@@ -1024,11 +1027,11 @@ export class ContenteditableAdapter {
       ? (at > 0 && prev[at - 1] === "\n" ? at - 1 : at)
       : lineStart;
     traceState("open-line", { kind, at, lineStart, anchor, blocks: blocks.length });
-    if (!insertParagraphAt(this.el, anchor)) return false;
-    let text = getFlatText(this.el);
+    if (!this.driver.insertParagraphAt(this.el, anchor)) return false;
+    let text = this.driver.read(this.el);
     if (text !== next) {
-      insertParagraphAt(this.el, anchor);                           // mid-block split needs two
-      text = getFlatText(this.el);
+      this.driver.insertParagraphAt(this.el, anchor);                           // mid-block split needs two
+      text = this.driver.read(this.el);
       if (text !== next) return false;
     }
     const caret = kind === "o" ? anchor + 1 : anchor;
@@ -1038,7 +1041,7 @@ export class ContenteditableAdapter {
     // that pads the block it did not create is detected as app-owned and stopped instead of
     // being corrected on a timer.
     setTimeout(() => {
-      if (this.engine.mode === Mode.INSERT) { setCursorAt(this.el, caret); this._updateCaret(); }
+      if (this.engine.mode === Mode.INSERT) { this.driver.place(this.el, caret); this._updateCaret(); }
     }, 0);
     return true;
   }
@@ -1085,7 +1088,7 @@ export class ContenteditableAdapter {
     clearTimeout(this._restoreTimer);
     this._restoreTimer = setTimeout(() => {
       if (this.engine.hostText !== text) return;      // the user typed on; their text wins
-      const actual = getFlatText(this.el);
+      const actual = this.driver.read(this.el);
       if (actual === text) return;                    // it held
       traceState("restore-reverted", { attempt, blocks: this.el.children.length, len: actual.length, want: text.length });
       if (attempt >= 2) {
@@ -1132,7 +1135,7 @@ export class ContenteditableAdapter {
     try {
       for (let guard = 0; guard < 800; guard++) {
         if (this._destroyed) break;
-        const current = getFlatText(this.el);
+        const current = this.driver.read(this.el);
         if (current === this._target) break;
         // A host that keeps putting the same text back (it does not believe the edit):
         // stop after two attempts and adopt what it really has.
@@ -1155,12 +1158,12 @@ export class ContenteditableAdapter {
           // One character per tick — except a span so large that stepping through it would
           // take longer than the user is willing to wait.
           this._ignoreSelectionUntil = Date.now() + 60;
-        const viaKeys = globalThis.__jsbareviDestructiveEdits === "keys";
+        const viaKeys = this.driver.capabilities().destructiveEdits === "keys";
         const ok = to - from > 160 && !viaKeys
-            ? deleteRange(this.el, from, to)
+            ? this.driver.deleteRange(this.el, from, to)
             : viaKeys
-              ? backspaceViaKey(this.el, Math.min(to, current.length))
-              : deleteBackwardAt(this.el, Math.min(to, current.length));
+              ? this.driver.backspaceViaKey(this.el, Math.min(to, current.length))
+              : this.driver.deleteBackwardAt(this.el, Math.min(to, current.length));
           if (!ok) break;
           changed = true;
           // A host edited through its own key pipeline applies the edit ASYNCHRONOUSLY: its
@@ -1171,7 +1174,7 @@ export class ContenteditableAdapter {
           continue;
         }
         if (insert) {
-          if (!insertWithBreaks(this.el, snapInsert(this.el, from), insert)) break;
+          if (!this.driver.insertWithBreaks(this.el, this.driver.snapInsert(this.el, from), insert)) break;
           changed = true;
           await new Promise((resolve) => setTimeout(resolve, 0));
           continue;
@@ -1182,7 +1185,7 @@ export class ContenteditableAdapter {
       this._draining = false;
     }
 
-    const actual = getFlatText(this.el);
+    const actual = this.driver.read(this.el);
     const expected = this._target;
     this._lastText = actual;
     if (actual !== expected) {
@@ -1232,12 +1235,12 @@ export class ContenteditableAdapter {
     // paints a selection over the wrong text — and with two of our adapters on the same
     // subtree, one of them is always stale (measured in Keep, 2026-11-24).
     if (!this.el.isContentEditable) return;
-    const offset = Math.min(this.engine.cursor, getFlatText(this.el).length);
+    const offset = Math.min(this.engine.cursor, this.driver.read(this.el).length);
     this._expectedSel = { anchor: offset, focus: offset };
-    const current = flatOffsetFromSelection(this.el);
+    const current = this.driver.cursor(this.el);
     const sel = window.getSelection();
     if (sel?.isCollapsed && current === offset && document.activeElement === this.el) return;
-    setCursorAt(this.el, offset);
+    this.driver.place(this.el, offset);
   }
 
   /**
@@ -1250,7 +1253,7 @@ export class ContenteditableAdapter {
     if (!this.el.isContentEditable) return;
     const sel = this._projectionOff ? null : this.engine.visualSelection();
     if (!sel || this.engine.mode !== Mode.VISUAL) { this._writeSelection(); return; }
-    const flat = getFlatText(this.el).length;
+    const flat = this.driver.read(this.el).length;
     const from = Math.max(0, Math.min(sel.from, flat));
     const to = Math.max(from, Math.min(sel.to, flat));
     const backward = this.engine.visual.anchor > this.engine.cursor;
@@ -1259,7 +1262,7 @@ export class ContenteditableAdapter {
     this._expectedSel = { anchor, focus };
     const cur = this._selection();
     if (cur && !cur.collapsed && cur.anchor === anchor && cur.focus === focus) return;
-    projectRange(this.el, anchor, focus);
+    this.driver.project(this.el, anchor, focus);
   }
 
   _emitMode() {
@@ -1286,18 +1289,18 @@ export class ContenteditableAdapter {
     }
     const linewise = this.engine.mode === Mode.VISUAL_LINE;
     this._scrollToCaret();
-    this.caret?.update(this.engine.cursor, { linewise, rect: caretRect(this.el, this.engine.cursor) });
+    this.caret?.update(this.engine.cursor, { linewise, rect: this.driver.caretRect(this.el, this.engine.cursor) });
     // The browser paints charwise visual now; we paint the linewise bar, and everything
     // when this field has fallen back off the projection.
     const sel = this.engine.visualSelection();
     if (sel && (sel.linewise || this._projectionOff) && !this._menuProjection) {
-      this.highlight.paint(rangeRects(this.el, sel.from, sel.to, { linewise }));
+      this.highlight.paint(this.driver.rangeRects(this.el, sel.from, sel.to, { linewise }));
     } else this.highlight.clear();
   }
 
   /** Bring the cursor back into the host's viewport, like vim never letting it leave. */
   _scrollToCaret() {
-    const rect = caretRect(this.el, this.engine.cursor);
+    const rect = this.driver.caretRect(this.el, this.engine.cursor);
     if (!rect) return;
     const box = this.el.getBoundingClientRect();
     if (rect.top < box.top) this.el.scrollTop -= box.top - rect.top;
@@ -1306,7 +1309,7 @@ export class ContenteditableAdapter {
 
   /** Content-space position of the character at `offset`, for screen-line questions. */
   metricsFor(offset) {
-    const rect = caretRect(this.el, offset);
+    const rect = this.driver.caretRect(this.el, offset);
     if (!rect) return null;
     const box = this.el.getBoundingClientRect();
     const cs = getComputedStyle(this.el);

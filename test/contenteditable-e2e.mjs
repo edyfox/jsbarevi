@@ -401,10 +401,43 @@ const REATTACH_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// ---- a host-supplied DRIVER (the seam itself) --------------------------------
+//
+// Every way a host turns a range into a real edit lives behind one object
+// (`adapters/contenteditable-driver.js`). Two properties matter here and neither is
+// visible from behaviour alone: the adapter must CALL the driver rather than the DOM
+// module behind it, and it must BELIEVE the answer — a refused edit is reported, not
+// worked around by writing the DOM anyway.
+const DRIVER_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}</style>
+<div id="editor" contenteditable="true">alpha beta gamma<br>delta</div>
+<script type="module">
+  const editor = document.getElementById("editor");
+  const refuse = location.search.includes("refuse");
+  const { attach, domDriver } = await import("/src/entry.js");
+  window.driverLog = [];
+  const note = (name) => { window.driverLog.push(name); };
+  const driver = {
+    ...domDriver,
+    name: "fixture",
+    read(el) { note("read"); return domDriver.read(el); },
+    place(el, at) { note("place"); return domDriver.place(el, at); },
+    project(el, from, to) { note("project"); return domDriver.project(el, from, to); },
+    insertAtCursor(text) { note("insertAtCursor"); return domDriver.insertAtCursor(text); },
+    deleteRange(el, from, to) { note("deleteRange"); return refuse ? false : domDriver.deleteRange(el, from, to); },
+    insertWithBreaks(el, at, text) { note("insertWithBreaks"); return domDriver.insertWithBreaks(el, at, text); },
+  };
+  window.handle = attach(editor, { editorUrl: "", driver });
+  window.flat = () => [...editor.childNodes].map((n) =>
+    n.nodeType === 3 ? n.data : n.tagName === "BR" ? "\\n" : n.textContent).join("");
+  window.ready = true;
+</script>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -415,7 +448,8 @@ function serve() {
         : url === "/silent" ? SILENT_DELETE_HOST
         : url === "/silent-reflow" ? SILENT_REFLOW_HOST
         : url === "/blocks" ? BLOCK_HOST
-        : url === "/reattach" ? REATTACH_HOST : PAGE);
+        : url === "/reattach" ? REATTACH_HOST
+        : url === "/driver" ? DRIVER_HOST : PAGE);
       return;
     }
     const file = path.join(ROOT, url);
@@ -1101,6 +1135,37 @@ async function main() {
       check("...as one real block", await evaluate(oPage, `document.getElementById("editor").children.length`), 4);
       check("...with the caret on it", await evaluate(oPage, "window.handle.engine.cursor"), 0);
       try { oPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- the driver seam ---------------------------------------------------
+    {
+      const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/driver`);
+      await waitFor(dPage, "!!window.ready", 10000);
+      await evaluate(dPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(dPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(dPage, "dw");
+      await sleep(250);
+      check("a host-supplied driver performs the edit", await evaluate(dPage, "window.flat()"), "beta gamma\ndelta");
+      check("...through its own methods, not the module behind it",
+        await evaluate(dPage, `window.driverLog.includes("deleteRange") && window.driverLog.includes("read")`), true);
+      try { dPage.close(); } catch { /* ignore */ }
+    }
+    {
+      const rPage = await openPage(chromePort, `http://127.0.0.1:${port}/driver?refuse=1`);
+      await waitFor(rPage, "!!window.ready", 10000);
+      await evaluate(rPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(rPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(rPage, "dw");
+      await sleep(250);
+      check("a driver that refuses an edit is believed, not worked around",
+        await evaluate(rPage, "window.flat()"), "alpha beta gamma\ndelta");
+      check("...and the status line says the host refused it",
+        await evaluate(rPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
+      try { rPage.close(); } catch { /* ignore */ }
     }
 
   } finally {

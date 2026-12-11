@@ -291,3 +291,6 @@ export function attach(el, opts = {}) {
 export { Engine } from "./engine/engine.js";
 export { TextareaAdapter } from "./adapters/textarea.js";
 export { ContenteditableAdapter } from "./adapters/contenteditable.js";
+// The write path of a contenteditable host, swappable through `attach(el, { driver })`.
+// A host that owns its document model supplies its own; the default is the browser's.
+export { domDriver } from "./adapters/contenteditable-driver.js";

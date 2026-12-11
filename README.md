@@ -479,6 +479,7 @@ place, per file.
 
 | Path | What |
 |---|---|
+| `docs/LAYERS.md` | **where the engine stops and the harness starts** (read this first when adding a host) |
 | `docs/DECISIONS.md` | the frozen surface: 88 commands, 18 ex, exclusions and why |
 | `docs/TARGET-SURFACE.md` | per-command three-way matrix (nvi / busybox / us) |
 | `docs/ENGINE.md` | engine structure, buffer model, adapter contract |
