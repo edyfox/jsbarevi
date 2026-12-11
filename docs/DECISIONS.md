@@ -368,6 +368,17 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**The caret must not drift across repeated leaves (2026-12-12, 0.8.9).** Reported as "switch away
+and back twice and the caret moves one character left — once, and never again". Reproduced in the
+harness with two tabs and a real `Page.bringToFront`: cycle 1 returns at 16, cycle 2 at 15, cycle
+3+ stay at 15. Cause: the blur steps the engine one left (vim's rule), and the return restored it
+with `setCursorFromHost()`, which **clamps to a CHARACTER** — so an insertion point at the END of
+the text (offset == length, the buffer's newline) came back one short. The engine then sat one
+behind the document, and the NEXT leave remembered that value and moved the visible caret. The
+restore now goes through `setText()` in INSERT (it knows an insertion point may sit after the last
+character), synchronously, with the DOM placement retried while the field is not yet the active
+element. Pinned by three leaves at the end of the text, and the typing that follows.
+
 **The TITLE BAR: the document loses focus and the window keeps it (2026-12-12, 0.8.7).** Fourth
 round, and the reporter's gesture was named exactly: he clicked a window's **title bar**, so the
 window stayed focused while the document did not — which is the one shape with **no `window.blur`,

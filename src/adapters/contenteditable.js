@@ -704,6 +704,7 @@ export class ContenteditableAdapter {
       setTimeout(check, 0);
       setTimeout(check, 30);
     }
+    traceState("blur-moment", { mode: this._blurMoment.mode || "NORMAL", cursor: this.engine.cursor, domCaret: this.driver.cursor(this.el) });
     this._returnMode = null;
     if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
     this.engine.reset();
@@ -731,10 +732,33 @@ export class ContenteditableAdapter {
     // every return — reported 2026-12-11 with the mode bug, and just as bad on its own.
     // "The way it was left" is the mode AND the position.
     this._adoptDocument({ keepCursor: !!moment });
-    // The remembered cursor, not `engine.cursor`: the browser's caret write on the way in
-    // reaches the engine through selectionchange before this runs.
-    if (moment) this._restoreCursor(moment.cursor);
+    if (moment) {
+      // The remembered cursor, not `engine.cursor`: the browser's caret write on the way in
+      // reaches the engine through selectionchange before this runs.
+      const want = Math.min(Number.isFinite(moment.cursor) ? moment.cursor : this.engine.cursor,
+        this.engine.hostText.length);
+      // The ENGINE first, and synchronously — and through `_setEngineCursor`, not
+      // `setCursorFromHost`: the latter clamps to a CHARACTER, so an insertion point at the
+      // END of the text (offset == length, which is the buffer's newline) came back one
+      // character left. That is the reported "the caret moves once and only once": cycle 1
+      // left the engine one behind the document, cycle 2 then remembered that and moved the
+      // visible caret, and every cycle after that agreed with itself.
+      traceState("focus-return", { moment: moment.cursor, want, engine: this.engine.cursor, dom: this.driver.cursor(this.el) });
+      this._setEngineCursor(want);
+      this._restoreCursor(want);
+    }
     this._emitMode();
+  }
+
+  /** Put the ENGINE's cursor where the host's was, INSERT semantics included. */
+  _setEngineCursor(at) {
+    if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) {
+      // `setText` knows an insertion point may sit AFTER the last character; in INSERT it
+      // keeps it there instead of clamping onto a character (see engine.setText).
+      this.engine.setText(this.engine.hostText, at);
+    } else {
+      this.engine.setCursorFromHost(at);
+    }
   }
 
   /**
@@ -745,19 +769,23 @@ export class ContenteditableAdapter {
    * insertion point to the beginning of the text.
    */
   _restoreCursor(at) {
+    const want = Math.min(Number.isFinite(at) ? at : this.engine.cursor, this.engine.hostText.length);
+    this._ignoreSelectionUntil = Date.now() + 150;
+    let tries = 0;
     const put = () => {
-      if (document.activeElement !== this.el) return;
+      // The field may not be the active element yet on the first frame (focus arrives with
+      // the window), and a write into a blurred contenteditable REFOCUSES it — so wait for
+      // it, bounded, instead of dropping the restore on the floor.
+      if (document.activeElement !== this.el) {
+        if (tries++ < 12) setTimeout(put, 16);
+        return;
+      }
       this._ignoreSelectionUntil = Date.now() + 80;
-      const want = Math.min(Number.isFinite(at) ? at : this.engine.cursor, this.engine.hostText.length);
       this.driver.place(this.el, want);
-      // ...and say so to the engine, which may have adopted the browser's offset-0 write
-      // through selectionchange before this tick.
-      this.engine.setCursorFromHost(want);
       this._updateCaret();
     };
-    this._ignoreSelectionUntil = Date.now() + 150;
+    put();
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(put);
-    else put();
   }
 
   /**

@@ -1251,6 +1251,39 @@ async function main() {
       try { tPage.close(); } catch { /* ignore */ }
     }
 
+    // ---- the caret must not drift over REPEATED leaves -------------------------
+    // The reported shape: the caret sits at the END of the text (where you type), you leave
+    // and come back, and the caret moves one character left — once, and never again. The
+    // cause was `setCursorFromHost` clamping an insertion point at the end onto a character.
+    {
+      const cPage = await openPage(chromePort, `http://127.0.0.1:${port}/adopt`);
+      await waitFor(cPage, "!!window.ready", 10000);
+      await evaluate(cPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await typeKeys(cPage, "<Escape>");
+      await typeKeys(cPage, "G");          // last line
+      await typeKeys(cPage, "A");          // append: the insertion point is past the last char
+      const atEnd = await evaluate(cPage, "window.handle.engine.cursor");
+      check("caret parked at the end of the text", atEnd, (await evaluate(cPage, "window.handle.engine.hostText")).length);
+      for (let cycle = 1; cycle <= 3; cycle++) {
+        await evaluate(cPage, `(() => {
+          window.dispatchEvent(new Event("blur"));
+          document.getElementById("editor").blur();
+        })()`);
+        await sleep(150);
+        await evaluate(cPage, `document.getElementById("editor").focus()`);
+        check(`cycle ${cycle}: the caret is still at the end`,
+          await waitFor(cPage, `window.handle.engine.cursor === ${atEnd}`, 2000), true);
+        check(`cycle ${cycle}: still INSERT`,
+          await waitFor(cPage, `window.handle.engine.mode === "INSERT"`, 2000), true);
+      }
+      await typeKeys(cPage, "Z");
+      await sleep(150);
+      check("...and typing still lands at the end",
+        await evaluate(cPage, "window.handle.engine.hostText.endsWith('Z')"), true);
+      try { cPage.close(); } catch { /* ignore */ }
+    }
+
     // ---- the driver seam ---------------------------------------------------
     {
       const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/driver`);
