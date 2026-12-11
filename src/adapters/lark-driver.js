@@ -478,6 +478,14 @@ function applyRange(node, from, to, text) {
   // ...but NEVER into a node the host may have discarded. Lark drops a rendered tree it considers
   // inconsistent and builds a new one; a projection into the dead tree creates an edit box nobody
   // reads. If the node is not live there is no DOM path at all, and this refuses.
+  // A MODEL HOST GETS NO DOM PATH AT ALL. The projection below exists for hosts that expose
+  // `insertData` but no addressable model; on this one the model IS the document, so expressing an
+  // edit through the view is how a "fixed" edit gets repainted away and how a caret ends up two
+  // characters from its text. If the model refused it, the edit is refused.
+  if (modelOn()) {
+    reportRange({ why: "model-refused", from, to, len: Math.max(0, to - from), live: nodeLive(node) });
+    return false;
+  }
   const host = hostEditorOf(node);
   if (!host) return false;
   if (!nodeLive(node)) {
@@ -558,6 +566,18 @@ function readText(node) {
 
 export const larkDriver = {
   name: "lark",
+
+  /**
+   * This host owns its document, so the DOM is a VIEW and nothing may be done through it.
+   *
+   * The adapter asks this before it retries an edit "the slow way": one character per tick is the
+   * contenteditable layer, and on a model-owning host that layer is a repaint target, not a
+   * document. Working through it is the Google Keep dead end - the app decides what the text is,
+   * so a retry through the view is a fight the view always loses.
+   */
+  modelOnly() {
+    return modelOn();
+  },
 
   capabilities() {
     // While the model path is off this driver IS the default driver, so it must report the

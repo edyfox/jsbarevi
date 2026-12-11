@@ -1668,3 +1668,39 @@ attempted. 202 pass / 0 fail.
 This is also why the structural research (0.12.6) matters more than a caret fix: if `o`/`O` is
 going to exist, it has to be `insertEnter() + insertLineMarker(attrs)` in the model, because a
 representation-level break is exactly the thing the host is free to drop.
+
+**0.13.0: on a model-owning host the DOM is a VIEW — the slow path was the dead end in code.**
+
+The reporter's framing, and it is the right one: the engine is host-free; the harness is per host;
+when the DOM holds the truth the injection is easy; when the app holds an in-memory model the DOM is
+only a representation. Google Keep proved that patching the representation is a dead end.
+
+**`_slow` / `_drain` was exactly that dead end, still in the tree.** When a host reverted an edit the
+adapter stopped asking for ranges and finished the errand one DOM deletion per tick. On a host that
+owns the document that is not a workaround, it is a fight with the repaint — and it is why `dw`
+crawled character by character tonight while every layer "worked".
+
+Removed for model hosts (`larkDriver.modelOnly()`):
+
+- a reverted edit is **dropped and reported**, never retried through the view (`_commit` and
+  `_verifySoon` both refuse to enter slow mode);
+- the **DOM-projection fallback is gone**: if the model cannot express an edit the driver reports
+  `lark-range {why:"model-refused"}` and returns false. No edit reaches the host through the view;
+- `o`/`O` is never completed as a text newline on a model host (`lineOpenBlocked`), because that is a
+  view-level break the host is free to repaint away.
+
+What this costs and what it buys, stated plainly: on a model host, a command either lands in the
+model or does nothing with a status line. There is no longer any path where we quietly work through
+the representation.
+
+**Where the model work stands** (this is capability, not policy): text edits, carets and reads are
+model-native today — `selection.setSelection` + `insertData`, `getContentState().apply(changeset)`,
+`getModelText()` and the per-line marker table. `o`/`O` additionally needs the app's structural op
+(`insertEnter() + insertLineMarker(attrs)`) and the class that builds it; the driver resolves that
+class at runtime from `editor.modulesContainer` (falling back to a delta instance's constructor) and
+reports `no-structural-api` with the routes tried when it cannot. If no build exposes it, `o`/`O`
+cannot be done model-natively on that build — and that is the honest stop line, not a reason to go
+back to the view.
+
+Tests: 205 pass / 0 fail, encoding the policy (a model host with no addressable model refuses; a
+stale model refuses instead of writing through the view; `o` is never completed as text).

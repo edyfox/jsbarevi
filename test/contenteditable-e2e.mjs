@@ -1767,9 +1767,12 @@ async function main() {
     //     in a payload cannot change what a composer does today;
     //   * with no host found (an unpatched or unexpected Lark build) the edit is REFUSED and
     //     reported, never written around.
-    for (const [label, query, want, wantInsert] of [
-      ["the model path carries the edit", "", "beta gamma\ndelta", true],
-      ["an inert driver is the default driver", "?inert", "beta gamma\ndelta", false],
+    for (const [label, query, want, wantInsert, wantRefused] of [
+      // This fixture's host exposes insertData but NO addressable model (no zone state), which is
+      // exactly the "model host we cannot address" case: it must refuse rather than project the
+      // edit through the view and have the host repaint it away.
+      ["a model host with no addressable model refuses the edit", "", "alpha beta gamma\ndelta", false, true],
+      ["an inert driver is the default driver", "?inert", "beta gamma\ndelta", false, false],
     ]) {
       const lPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkdriver${query}`);
       await waitFor(lPage, "!!window.ready", 10000);
@@ -1782,6 +1785,10 @@ async function main() {
       check(label, await evaluate(lPage, "window.flat()"), want);
       check(`...${wantInsert ? "through insertData" : "not through insertData"}`,
         await evaluate(lPage, `window.driverLog.includes("insertData")`), wantInsert);
+      if (wantRefused) {
+        check("...and the status line says the editor refused it",
+          await evaluate(lPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
+      }
       if (wantInsert) {
         // On the inert path the DOM was edited by the browser and the host's model never
         // heard about it — that is precisely today's behaviour, and why it is inert.
@@ -1904,8 +1911,8 @@ async function main() {
       const beforeStale = await evaluate(mPage, "window.readDriver()");
       check("a stale model is not trusted for a read",
         await evaluate(mPage, "window.readDriver()"), "aaa\nbbb\nccc");
-      check("a stale model degrades to the previous path instead of refusing",
-        await evaluate(mPage, `window.driver.deleteRange(window.editor, 0, 3)`), true);
+      check("a stale model refuses rather than writing through the view",
+        await evaluate(mPage, `window.driver.deleteRange(window.editor, 0, 3)`), false);
       check("...and it says so, naming the zone and both texts",
         await evaluate(mPage, `window.reports.some(r => r.startsWith("lark-range|") && r.includes("stale-model"))`), true);
       try { mPage.close(); } catch { /* ignore */ }
@@ -2041,9 +2048,9 @@ async function main() {
       await sleep(80);
       await typeKeys(oPage, "o");
       await sleep(250);
-      // A FLAT host has no line model: "\n" IS the line, so the text path is the correct answer
-      // here. The refusal below applies to hosts that own a block model.
-      check("o opens exactly one line on a flat host", await lines(), before + 1);
+      // A MODEL host never gets o/O completed as text: the newline would be a view-level edit that
+      // the host is free to repaint away. Refused beats half-right.
+      check("o is refused on a model host, never completed as text", await lines(), before);
       // The diff that follows a structural edit may legitimately go through the model (it is a
       // text change); what must NOT happen is the paragraph break itself being faked, which is
       // what produced two breaks and a mangled composer. So assert the text is stable instead.

@@ -1107,6 +1107,15 @@ export class ContenteditableAdapter {
         this._verifySoon();
         return;
       }
+      if (!breaksOnly && this.driver.modelOnly?.() === true) {
+        // A MODEL-OWNING HOST IS NEVER RETRIED THROUGH THE DOM. "One character per tick" is the
+        // contenteditable layer, and on this host that layer is the VIEW - the host owns the
+        // document, so finishing the command slowly means fighting it through the thing it
+        // repaints from. That is the Google Keep dead end in miniature. Adopt what the host has,
+        // report it, and let the next command start from a document we can address.
+        this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
+        return;
+      }
       if (!breaksOnly) {
         // Stop asking this host for range edits, and finish the command the slow way so
         // the user is not left with a half-applied change.
@@ -1159,6 +1168,12 @@ export class ContenteditableAdapter {
       // One repaint is proof enough: from here on this host gets one edit per tick. The
       // edit that revealed it is absorbed rather than chased — a host that just refused
       // would only refuse again, and chasing it would fight the person typing.
+      if (this.driver.modelOnly?.() === true) {
+        // ...except on a host that owns the document: the slow path is the view layer, and this
+        // host repaints from the model. Absorb, report, and never crawl (see _commit).
+        this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
+        return;
+      }
       this._slow = true;
       this.onStatus?.("the host re-rendered the text after the edit", "error");
       globalThis.__jsbareviReport?.("edit-reverted", JSON.stringify({
