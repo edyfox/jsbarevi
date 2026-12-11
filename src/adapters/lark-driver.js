@@ -112,15 +112,69 @@ function syncSelection() {
   }
 }
 
+/** The host's own selection object, or null on an older build. */
+function selectionOf(host) {
+  return (host && host.editor && host.editor.selection) || null;
+}
+
+/**
+ * The host's OWN position for a flat offset.
+ *
+ * This exists because our flat offsets do not survive the trip into the host's model across
+ * line boundaries. Measured 2026-12-11 on a three-line composer (`aaa/bbb/ccc`, flat offsets
+ * 0..10, newlines at 3 and 7):
+ *
+ *   project flat [4,5) -> host (start 3, len 2)      // 4 is line 2's first character
+ *   project flat [8,9) -> host (start 7, len 2)      // 8 is line 3's first character
+ *   project flat [4,7) + insertData("XY") -> "aaaXY\nccc"   // applied [3,6): "
+bb" replaced
+ *
+ * i.e. every endpoint sitting on a line boundary lands one character early, so a cross-line
+ * range silently eats the newline before it. Single-line edits are exact, which is why `dw`,
+ * `x`, `dd` and `p` felt fine and undo (which usually spans a line break) did not.
+ *
+ * Rather than reimplement the host's line/marker arithmetic, ask it: put a caret there, let it
+ * absorb the selection, and read back the position object it produced. Those objects are what
+ * `setSelection({start, end})` wants, so the range never leaves the host's own coordinate space.
+ */
+function hostPosition(el, offset) {
+  try {
+    dom.setCursorAt(el, offset);
+    syncSelection();
+    const range = selectionOf(hostEditorOf(el))?.getSelection();
+    return (range && range.start) || null;
+  } catch {
+    return null;
+  }
+}
+
 function applyRange(el, from, to, text) {
   const host = hostEditorOf(el);
   if (!host) return false;
   if (from !== to || text) {
-    // `projectRange` returns nothing to judge: the adapter never checks it either, and a
-    // host that ignores the projection is caught by verify-after-write, not here.
-    dom.projectRange(el, from, to);
-    // ...but the host will not see it until its own `selectionchange` handler runs, so ask.
-    syncSelection();
+    let placed = false;
+    const sel = selectionOf(host);
+    if (sel && typeof sel.setSelection === "function" && typeof sel.getSelection === "function") {
+      // Both endpoints BEFORE either is used: `start`/`end` may be live references, so reading
+      // them after moving the selection again could hand us a mutated pair.
+      const end = hostPosition(el, to);
+      const start = hostPosition(el, from);
+      if (start && end) {
+        try {
+          sel.setSelection({ start, end });
+          if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
+          placed = true;
+        } catch {
+          placed = false;
+        }
+      }
+    }
+    if (!placed) {
+      // Fallback: the DOM is the bridge, and the event makes the host read it now. Exact for
+      // single-line ranges, which is what the e2e fixture pins.
+      dom.projectRange(el, from, to);
+      syncSelection();
+    }
   }
   try {
     host.insertData(text === undefined ? "" : String(text));
@@ -179,13 +233,18 @@ export const larkDriver = {
     return applyRange(el, offset, offset, text);
   },
   insertParagraphAt(el, offset) {
-    // NOT through the model, deliberately (measured 2026-12-11, `o`/`O` in the live composer:
-    // "it messed up the text area"). `insertData` carries a TEXT change; a newline in its
-    // payload lands as a character, not as a host line, so the adapter's read-back does not
-    // see the block it asked for, tries the "mid-block split needs two" path, and inserts a
-    // second one. The host's own paragraph break is the operation it actually has, so use it
-    // and let verify-after-write judge the result like any other structural edit.
-    return dom.insertParagraphAt(el, offset);
+    // A newline through the model IS structural here: measured 2026-12-11, `insertData` with
+    // three newlines produced three real `DIV.ace-line` blocks, so the host does build lines
+    // from it. `dom.insertParagraphAt` (execCommand "insertParagraph") is a NO-OP in this host
+    // - the same run reported one block and unchanged text - so it must not be used.
+    //
+    // What broke `o`/`O` was the PLACEMENT, not the newline: the old projection landed one
+    // character early at every line boundary, so the split happened mid-block, the adapter's
+    // "mid-block split needs two" path fired, and two breaks appeared inside one block. With
+    // the range now built from the host's own positions, a single newline at the boundary is
+    // the whole operation.
+    if (!modelOn()) return dom.insertParagraphAt(el, offset);
+    return applyRange(el, offset, offset, "\n");
   },
   insertAtCursor(text) {
     if (!modelOn()) return domDriver.insertAtCursor(text);

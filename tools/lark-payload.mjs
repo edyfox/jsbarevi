@@ -372,9 +372,6 @@ function main() {
     // Build strings with String.fromCharCode instead of escape sequences: this whole payload
     // is one template literal, so an escape written here is interpreted by the GENERATOR.
     var NL = String.fromCharCode(10);
-    // Trailing empty lines are the composer's padding, not content. Truncate by code point
-    // (10 = newline) rather than with a regex: an escape written here would be interpreted by
-    // the generator, and this file is one template literal.
     var norm = function () {
       var out = readNow();
       var end = out.length;
@@ -388,43 +385,68 @@ function main() {
         }).slice(0, 8);
       } catch (e) { return ["-"]; }
     };
+    // The host's own position object, as near to raw as is safe to serialise: the driver now
+    // hands these back to setSelection, so their shape IS the interface.
+    var rawPos = function () {
+      try {
+        var r = sel && sel.getSelection ? sel.getSelection() : null;
+        var p = r && r.start;
+        if (!p) return "-";
+        var out = {};
+        Object.keys(p).slice(0, 8).forEach(function (k) {
+          var v = p[k];
+          out[k] = (v === null || typeof v !== "object") ? v : "obj";
+        });
+        if (r.toPosition) { var tp = r.toPosition(); out.tp = { s: tp.start, l: tp.len }; }
+        return out;
+      } catch (e) { return "threw: " + String(e && e.message || e); }
+    };
+    var caretAt = function (k) { try { driver.place(el, k); sync(); } catch (e) {} };
     var driver = globalThis.jsbareviHostDriver;
     var saved = readNow();
     probeReport("lark-model-saved", JSON.stringify({
       len: saved.length, text: saved.slice(0, 60), blocks: blocks(),
     }));
-    // What this battery is for, in one line: dw / x / dd / p landed cleanly in the live host
-    // and o / O damaged the composer, while u misbehaved. Both of those need a LINE, not a
-    // character, so the questions are (a) does the model make real lines out of a newline,
-    // (b) where does our flat offset sit in the host's own offset space across lines, and
-    // (c) how fast does the repaint land, since verify-after-write reads immediately.
+    // The question this run answers: the driver no longer computes a range from flat offsets,
+    // it asks the host for a position at each endpoint and lets the host build the range. So
+    // this battery reports the position OBJECTS and then exercises cross-line edits THROUGH
+    // the driver (the shape undo produces), instead of calling insertData directly.
     var jobs = [
       { name: "clear", want: "", go: function () { select(0, 4000); sync(); host.insertData(""); } },
       { name: "seed-3-lines", want: "aaa" + NL + "bbb" + NL + "ccc", go: function () {
         select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
       } },
-      // mapping only: a selected range at each line start, so posAfter shows where the host
-      // thinks that is. No edit, so nothing can move it except the projection itself.
-      { name: "map-offset-4", want: null, go: function () { select(4, 5); sync(); } },
-      { name: "map-offset-8", want: null, go: function () { select(8, 9); sync(); } },
-      // the multi-line range: this is the shape u and dd-undo produce
-      { name: "replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
-        select(4, 7); sync(); host.insertData("XY");
+      { name: "caret-0", want: null, go: function () { caretAt(0); } },
+      { name: "caret-4-line2", want: null, go: function () { caretAt(4); } },
+      { name: "caret-8-line3", want: null, go: function () { caretAt(8); } },
+      { name: "caret-11-end", want: null, go: function () { caretAt(11); } },
+      // production path, cross-line: replace the whole second line
+      { name: "driver-replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
+        driver.deleteRange(el, 4, 7);
+        driver.insertTextAt(el, 4, "XY");
       } },
-      // the structural case: the host paragraph break the driver now delegates to o/O
-      { name: "paragraph-at-3", want: null, go: function () {
-        select(0, 4000); sync(); host.insertData("aaabbb");
-        select(3, 3); sync();
-        driver.insertParagraphAt(el, 3);
+      // production path, the shape an undo of a line deletion produces
+      { name: "driver-delete-line-2", want: "aaa" + NL + "ccc", go: function () {
+        driver.deleteRange(el, 4, 8);
       } },
-      { name: "restore", want: saved, go: function () { select(0, 4000); sync(); host.insertData(saved); } },
+      // the structural case o/O uses: one newline at the end of line 1, through the driver
+      { name: "driver-paragraph-end-of-1", want: "aaa" + NL + NL + "ccc", go: function () {
+        driver.deleteRange(el, 4, 8);              // back to "aaa\\nccc"
+        driver.insertParagraphAt(el, 3);           // one break at the end of line 1
+      } },
+      // setText first, deliberately: it is a whole-document write and cannot inherit a range
+      // rounding error, so the draft comes back exactly.
+      { name: "restore", want: saved, go: function () {
+        if (typeof host.setText === "function") { host.setText(saved); return; }
+        select(0, 4000); sync(); host.insertData(saved);
+      } },
     ];
     var run = function () {
       var job = jobs.shift();
       if (!job) {
         probeReport("lark-model-done", JSON.stringify({
-          restored: readNow() === saved, savedLen: saved.length,
-          final: readNow().slice(0, 60), blocks: blocks(),
+          restored: readNow() === saved,
+          savedLen: saved.length, final: readNow().slice(0, 60), blocks: blocks(),
         }));
         return;
       }
@@ -432,8 +454,7 @@ function main() {
       var outcome = "ok";
       try { job.go() } catch (e) { outcome = "threw: " + String(e && e.message || e) }
       var mid = pos();
-      // Repaint latency: verify-after-write reads the document as soon as the driver returns
-      // true, so a host that paints a tick later would report a good edit as reverted.
+      var raw = rawPos();
       var lat = {};
       [0, 16, 50, 200].forEach(function (t) {
         setTimeout(function () { lat["t" + t] = readNow().slice(0, 24); }, t);
@@ -441,7 +462,8 @@ function main() {
       setTimeout(function () {
         probeReport("lark-model-step", JSON.stringify({
           step: job.name, outcome: outcome, want: job.want,
-          dom: readNow().slice(0, 60), blocks: blocks(), posBefore: before, posAfter: mid, lat: lat,
+          dom: readNow().slice(0, 60), blocks: blocks(), posBefore: before, posAfter: mid,
+          raw: raw, lat: lat,
           applied: job.want === null ? null : norm() === job.want,
         }));
         run();
