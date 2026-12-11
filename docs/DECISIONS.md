@@ -1404,3 +1404,31 @@ DOM and the zone's own line list are).
 GENERATED file and is reported against the generator. It cost one build again today, in a
 comment. The durable fix (payload body in its own file, read with `fs.readFileSync`) is still
 worth doing and still not done.
+
+**0.12.1: the zone comes from the field, and every refusal says why (same day, first live run).**
+
+The first live run of the model path refused every driver-mediated edit — `edit-refused` for
+`x`, `dw`, `A` and `o` alike — while native typing still landed. Two defects, both mine:
+
+1. **The zone was resolved from the selection.** `selection.getSelection().start.zoneId` is the
+   zone the CARET is in, and a composer can hold more than one (the body, plus a quoted/reply
+   zone). Address the wrong one and `getModelText()` describes a different document, so the
+   rulers never agree and every edit refuses. The zone this field is rendered from now wins:
+   the ids are enumerated from `contentState.content` (the map `getZoneState` reads) and the
+   zone whose `getContainer()` contains the node is taken; the selection and the remembered id
+   are fallbacks. The map reports `zoneFrom` and `containerOk` so the next run cannot hide it.
+2. **Two refusal exits returned silently.** A monitor that fires on one of four exits is not a
+   monitor: every exit now reports `lark-range` with its reason (`stale-model` with both texts,
+   `no-exact-range` with the lengths, `insert-threw` / `dom-insert-threw` with the message,
+   `projection-mismatch` with both ranges).
+
+**Degradation, not a dead field.** On a host whose model disagrees with the document the driver
+used to refuse everything. Inserts now go through the DOM path — what this host did before
+0.12.0 — and deletions still refuse, because a DOM delete against a stale model is the fight
+this seam exists to end. The worst case is therefore 0.11.12 behaviour, never a broken composer.
+
+Pinned by `/larkmodel`: a second zone rendered elsewhere, with the host's selection moved into
+it, and the edit still landing on the field's own document. 176 pass / 0 fail.
+
+Still owed and unchanged: `o`/`O` report "refused" BY DESIGN while `breakEdits` is false, and
+the live `lark-model-map` run is what decides the ruler (and the break).
