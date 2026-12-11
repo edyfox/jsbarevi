@@ -246,6 +246,10 @@ function guardEscape(el, handle) {
       // Leaving the WINDOW is the third way a focus loss happens without an Escape, and it
       // has no pointer event on the page at all (see `windowBlurAt`).
       if (Date.now() - windowBlurAt < 500) { trace(`focusout -> ${nameOf(cur)} (window, leaving)`); return; }
+      // ...and the fourth: the DOCUMENT lost focus while the window kept it. Clicking this
+      // window's title bar or its browser chrome does exactly that — no `window.blur`, no
+      // pointer event on the page, no Tab (reported 2026-12-11).
+      try { if (!document.hasFocus()) { trace(`focusout -> ${nameOf(cur)} (document, leaving)`); return; } } catch { /* no document */ }
       if (Date.now() - lastTabAt < 300) { trace(`focusout -> ${nameOf(cur)} (Tab, leaving)`); return; }
       // The cap is per incident, not per session: it exists to stop a focus LOOP, and a
       // session that hit four steals would otherwise go permanently quiet — which is

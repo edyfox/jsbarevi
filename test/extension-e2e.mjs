@@ -400,6 +400,27 @@ async function main() {
     check("...and Escape still works afterwards",
       await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "NORMAL");
 
+    // ...and the DOCUMENT-leave shape: the document loses focus while the window keeps it
+    // (a title bar, browser chrome). The only in-page evidence is `document.hasFocus()`, and
+    // the isolated world is not fooled by a page-world stub — so this one is real: another
+    // tab is brought to the front, which blurs the field with hasFocus already false
+    // (measured).
+    await typeKeys(page, "i");
+    check("INSERT before the document leave",
+      await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "INSERT");
+    const otherTab = await openPage(chromePort, `http://127.0.0.1:${port}/fixture?case=elsewhere`);
+    await otherTab.send("Page.bringToFront");
+    await sleep(500);
+    check("the document really did lose focus", await evaluate(page, "document.hasFocus()"), false);
+    await page.send("Page.bringToFront");
+    await sleep(500);
+    check("a document leave comes back in the mode it was left in",
+      await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "INSERT");
+    await typeKeys(page, "<Esc>");
+    try { otherTab.close(); } catch { /* ignore */ }
+
+    await typeKeys(page, "<Esc>");
+
     // ---- an Escape whose KEYDOWN was swallowed (another extension, a key driver) ----
     // Only the keyup reaches us. Input Vim's fallback: handle Escape on keyup when the
     // keydown never arrived.

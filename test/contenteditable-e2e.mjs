@@ -1222,6 +1222,33 @@ async function main() {
       await sleep(150);
       check("...so the next keystroke lands where the user was",
         await evaluate(tPage, "window.flat()"), "alphaX beta gamma\ndelta");
+
+      // The TITLE BAR: the document loses focus while the window keeps it — no window blur,
+      // no pointer event on the page, no Tab. The user's words: "I clicked on the title bar,
+      // so in theory the cursor inside the window shouldn't even move."
+      await typeKeys(tPage, "<Escape>");
+      await typeKeys(tPage, "0");
+      await typeKeys(tPage, "lll");
+      await typeKeys(tPage, "i");
+      const caretAtBar = await evaluate(tPage, "window.handle.engine.cursor");
+      await evaluate(tPage, `(() => {
+        const el = document.getElementById("editor");
+        const real = document.hasFocus.bind(document);
+        document.hasFocus = () => false;              // the document is unfocused, the window is not
+        el.blur();
+        setTimeout(() => { document.hasFocus = real; }, 80);
+      })()`);
+      await sleep(200);
+      await evaluate(tPage, `document.getElementById("editor").focus()`);
+      await sleep(250);
+      check("a title-bar leave comes back in INSERT",
+        await evaluate(tPage, "window.handle.engine.mode"), "INSERT");
+      check("...and the caret has not moved",
+        await evaluate(tPage, "window.handle.engine.cursor"), caretAtBar);
+      await typeKeys(tPage, "Y");
+      await sleep(150);
+      check("...so typing continues where the user was",
+        await evaluate(tPage, "window.flat()"), "alpYhaX beta gamma\ndelta");
       try { tPage.close(); } catch { /* ignore */ }
     }
 

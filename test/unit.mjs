@@ -1157,6 +1157,8 @@ console.log("\n\x1b[1mleaving a field: deliberate, or taken?\x1b[0m");
     deliberateLeave({ tabAt: now - 100, now }), true);
   eq("...but a stale Tab is not",
     deliberateLeave({ tabAt: now - 5000, now }), false);
+  eq("the DOCUMENT losing focus (a title bar) is a leave, with no event at all",
+    deliberateLeave({ documentLeft: true, now }), true);
   eq("a key-driven blur is not a leave",
     deliberateLeave({ now }), false);
   eq("nothing recorded at all is not a leave",

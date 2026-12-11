@@ -368,6 +368,20 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**The TITLE BAR: the document loses focus and the window keeps it (2026-12-12, 0.8.7).** Fourth
+round, and the reporter's gesture was named exactly: he clicked a window's **title bar**, so the
+window stayed focused while the document did not — which is the one shape with **no `window.blur`,
+no pointer event on the page and no Tab**. All three signals were silent, so the leave still read
+as a swallowed Escape. Measured with two tabs and a real `Page.bringToFront`: the focused element
+receives `blur` with `document.hasFocus()` **already false**, so the signal is readable at blur
+time (`_blurMoment.documentLeft`, re-read at 0 and 30 ms because the document can still be focused
+while the element blurs). It is now the fourth deliberate-leave signal, and the focus guard exempts
+it too (`focusout … (document, leaving)`) — without that, a title-bar click would have had the
+guard pull the focus back out of the browser chrome.
+Not covered by the harness: the guard's own branch, because a background tab keeps the field as
+`document.activeElement` and the guard returns before reaching it. That one is verified by the
+report itself, not by a test.
+
 **TAB, and the caret, on a deliberate return (2026-12-12, 0.8.6).** The third round: the trace
 from the reporter's window said `blur-return {"mode":"INSERT","pointerAge":null,
 "windowBlurAge":59001,"deliberate":false}` — INSERT was there to restore, but `pointerAge: null`

@@ -657,6 +657,7 @@ export class ContenteditableAdapter {
       pointerInside: moment.pointerInside,
       windowBlurAt: this._windowBlurAt,
       tabAt: this._lastTabAt,
+      documentLeft: moment.documentLeft === true,
     });
     // Which signal was actually there, and how old it was: the difference between "the user
     // left by leaving the window" and "a host ate the Escape" is exactly this line, and a
@@ -689,7 +690,19 @@ export class ContenteditableAdapter {
       cursor: this.engine.cursor,
       pointerAt: this._lastPointerAt,
       pointerInside: this._lastPointerInside,
+      documentLeft: false,
     };
+    // Read AFTER this task: the document is still focused while the element blurs, so
+    // asking now answers about the state we are leaving, not the one we are in.
+    {
+      const moment = this._blurMoment;
+      const check = () => {
+        if (this._blurMoment !== moment) return;
+        try { if (!document.hasFocus()) moment.documentLeft = true; } catch { /* no document */ }
+      };
+      setTimeout(check, 0);
+      setTimeout(check, 30);
+    }
     this._returnMode = null;
     if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
     this.engine.reset();

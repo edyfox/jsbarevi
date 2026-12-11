@@ -223,6 +223,7 @@ export class TextareaAdapter {
       pointerInside: moment.pointerInside,
       windowBlurAt: this._windowBlurAt,
       tabAt: this._lastTabAt,
+      documentLeft: moment.documentLeft === true,
     });
     return deliberate ? moment : null;
   }
