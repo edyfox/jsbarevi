@@ -79,6 +79,9 @@ export class TextareaAdapter {
     this._beforeClick = null;
     // The mode to come back in after a blur (see focus-mode.js).
     this._returnMode = null;
+    // What the field looked like when it lost focus, kept until the FOCUS decides: the
+    // window's own blur can arrive after the element's (see _modeFromBlur).
+    this._blurMoment = null;
     // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
     // is the only shape with no pointer event (see focus-mode.js).
     this._windowBlurAt = 0;
@@ -127,12 +130,15 @@ export class TextareaAdapter {
         // on Escape): remembering INSERT there is what made Escape look like "it just moves
         // the cursor left", because the focus guard hands the field back and the mode comes
         // back with it (measured live, 2026-11-24).
-        const deliberate = deliberateLeave({
+        // Judge LATER, in the focus handler: when this runs the WINDOW's blur may not
+        // have been dispatched yet (measured 2026-12-11 on OpenCode/Chrome: clicking another
+        // app blurs the FIELD first), so "the window lost focus" is not knowable here.
+        this._blurMoment = {
+          mode: modeToReturn(this.engine),
           pointerAt: this._lastPointerAt,
           pointerInside: this._lastPointerInside,
-          windowBlurAt: this._windowBlurAt,
-        });
-        this._returnMode = deliberate ? modeToReturn(this.engine) : null;
+        };
+        this._returnMode = null;
         if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
         this.engine.reset();
         // Whatever the host still has selected is no longer ours: collapse it, or a
@@ -144,7 +150,7 @@ export class TextareaAdapter {
       },
       focus: () => {
         this.el.style.caretColor = "";
-        const remembered = this._returnMode;
+        const remembered = this._returnMode || this._modeFromBlur();
         this._returnMode = null;
         applyReturnedMode(this.engine, remembered);
         this._emitMode();
@@ -194,6 +200,26 @@ export class TextareaAdapter {
       this._writeSelection();
     }
     this._emitMode();
+  }
+
+  /**
+   * The mode this field should come back in, judged when every fact has arrived.
+   *
+   * A pointer press and the WINDOW's blur are two events with no guaranteed order, and the
+   * window one does not exist at all when the leave is "clicked another app". Judging on the
+   * way out read `_windowBlurAt` as 0 and came back in NORMAL (reported 2026-12-11, after the
+   * first attempt at this fix). Judging on the way back in has both facts.
+   */
+  _modeFromBlur() {
+    const moment = this._blurMoment;
+    this._blurMoment = null;
+    if (!moment) return null;
+    const deliberate = deliberateLeave({
+      pointerAt: moment.pointerAt,
+      pointerInside: moment.pointerInside,
+      windowBlurAt: this._windowBlurAt,
+    });
+    return deliberate ? moment.mode : null;
   }
 
   destroy() {
@@ -687,7 +713,7 @@ export class TextareaAdapter {
     // handler that checks the target before noting the key leaves `_returnMode` set to
     // INSERT, which the focus reclaim then restores. Escape "just moved the cursor left"
     // was exactly this (measured live, 2026-11-24).
-    if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; }
+    if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; this._blurMoment = null; }
     // Ownership: the listener is on WINDOW (capture), so every attached field sees every
     // keystroke on the page. Without this, typing into one field would also feed the
     // engine of every other attached field — including our own command line.
@@ -714,7 +740,7 @@ export class TextareaAdapter {
     // ANOTHER extension blurred the field first (it sets `_returnMode` from the mode it
     // found), and the focus-reclaim then walks us straight back into INSERT. Clearing it
     // here is what makes Escape stick regardless of who saw the blur first.
-    if (key === "Esc") this._returnMode = null;
+    if (key === "Esc") { this._returnMode = null; this._blurMoment = null; }
     // `v`/`V` pressed from normal mode starts a NEW selection: forget where an older one
     // came from, or a later native cut would return to the wrong mode.
     if (!wasInsert && (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)) {
@@ -758,6 +784,7 @@ export class TextareaAdapter {
     // An Escape always wins over the mode the field would have come back in: the user
     // asked to leave insert, so a focus regain must not undo that.
     this._returnMode = null;
+    this._blurMoment = null;
     if (this.engine.mode === Mode.NORMAL && !this.engine.prompt) return false;
     const r = this.engine.feed("Esc");
     this._emitMode();

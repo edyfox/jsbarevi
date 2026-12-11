@@ -1418,8 +1418,8 @@ async function main() {
     // A leave by leaving the WINDOW is deliberate too, and it has no pointer event: the old
     // test was the press alone, so alt-tab / clicking another app came back in NORMAL.
     await evaluate(session, `(() => {
-      window.dispatchEvent(new Event("blur"));
-      document.getElementById("field").blur();
+      document.getElementById("field").blur();      // the field first, as Chrome does it
+      window.dispatchEvent(new Event("blur"));      // ...then the window
     })()`);
     await sleep(80);
     await evaluate(session, "document.getElementById('field').focus()");

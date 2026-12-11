@@ -618,14 +618,27 @@ async function main() {
     await typeKeys(page, "i");
     await sleep(80);
     check("back in INSERT for the window case", await evaluate(page, "window.handle.engine.mode"), "INSERT");
+    // The REAL order, measured 2026-12-11 in OpenCode on Chrome: the FIELD blurs first and
+    // the WINDOW second — so the decision cannot be made on the way out (the window blur has
+    // not happened yet); it is made on the way back in.
     await evaluate(page, `(() => {
-      window.dispatchEvent(new Event("blur"));          // the window lost focus
-      document.getElementById("editor").blur();         // ...and the field went with it
+      document.getElementById("editor").blur();          // the field goes first ...
+      window.dispatchEvent(new Event("blur"));           // ... the window second
     })()`);
     await sleep(120);
     await evaluate(page, "document.getElementById('editor').focus()");
     await sleep(150);
-    check("a field left by leaving the WINDOW comes back the way it was left",
+    check("a field left by leaving the WINDOW (field blur first) comes back the way it was left",
+      await evaluate(page, "window.handle.engine.mode"), "INSERT");
+    // ...and the other order, which some hosts produce.
+    await evaluate(page, `(() => {
+      window.dispatchEvent(new Event("blur"));
+      document.getElementById("editor").blur();
+    })()`);
+    await sleep(120);
+    await evaluate(page, "document.getElementById('editor').focus()");
+    await sleep(150);
+    check("...and the same when the window reports first",
       await evaluate(page, "window.handle.engine.mode"), "INSERT");
     await typeKeys(page, "<Esc>");
     check("an explicit Escape still wins over the restore", await evaluate(page, "window.handle.engine.mode"), "NORMAL");

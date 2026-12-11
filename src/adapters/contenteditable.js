@@ -150,6 +150,9 @@ export class ContenteditableAdapter {
     this._typing = false;
     // The mode to come back in after a blur (see focus-mode.js).
     this._returnMode = null;
+    // What the field looked like when it lost focus, kept until the FOCUS decides: the
+    // window's own blur can arrive after the element's (see _modeFromBlur).
+    this._blurMoment = null;
     // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
     // is the only shape with no pointer event (see focus-mode.js).
     this._windowBlurAt = 0;
@@ -634,6 +637,35 @@ export class ContenteditableAdapter {
     this.highlight.clear();
   }
 
+  /**
+   * The mode this field should come back in, judged when every fact has arrived.
+   *
+   * A pointer press and the WINDOW's blur are two events with no guaranteed order, and the
+   * window one does not exist at all when the leave is "clicked another app". Judging on the
+   * way out read `_windowBlurAt` as 0 and came back in NORMAL (reported 2026-12-11, after the
+   * first attempt at this fix). Judging on the way back in has both facts.
+   */
+  _modeFromBlur() {
+    const moment = this._blurMoment;
+    this._blurMoment = null;
+    if (!moment) return null;
+    const deliberate = deliberateLeave({
+      pointerAt: moment.pointerAt,
+      pointerInside: moment.pointerInside,
+      windowBlurAt: this._windowBlurAt,
+    });
+    // Which signal was actually there, and how old it was: the difference between "the user
+    // left by leaving the window" and "a host ate the Escape" is exactly this line, and a
+    // field report can only say which mode it came back in.
+    traceState("blur-return", {
+      mode: moment.mode || "NORMAL",
+      pointerAge: moment.pointerAt ? Date.now() - moment.pointerAt : null,
+      windowBlurAge: this._windowBlurAt ? Date.now() - this._windowBlurAt : null,
+      deliberate,
+    });
+    return deliberate ? moment.mode : null;
+  }
+
   _onBlur() {
     const active = document.activeElement;
     if (this.engine.prompt || active?.classList?.contains("jsbarevi-prompt")) return;
@@ -643,12 +675,15 @@ export class ContenteditableAdapter {
     // Only a DELIBERATE leave remembers INSERT — a pointer press outside the field
     // (see textarea.js): a key-driven blur is normally another extension taking the
     // Escape, and restoring INSERT there undoes what the user asked for.
-    const deliberate = deliberateLeave({
+    // Judge LATER, in the focus handler: when this runs the WINDOW's blur may not
+    // have been dispatched yet (measured 2026-12-11 on OpenCode/Chrome: clicking another
+    // app blurs the FIELD first), so "the window lost focus" is not knowable here.
+    this._blurMoment = {
+      mode: modeToReturn(this.engine),
       pointerAt: this._lastPointerAt,
       pointerInside: this._lastPointerInside,
-      windowBlurAt: this._windowBlurAt,
-    });
-    this._returnMode = deliberate ? modeToReturn(this.engine) : null;
+    };
+    this._returnMode = null;
     if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
     this.engine.reset();
     // A blurred composer must not keep a selection no mode owns. Dropping the ranges
@@ -661,7 +696,7 @@ export class ContenteditableAdapter {
   }
 
   _onFocus() {
-    const remembered = this._returnMode;
+    const remembered = this._returnMode || this._modeFromBlur();
     this._returnMode = null;
     applyReturnedMode(this.engine, remembered);
     // Coming back into the field: whatever the document says now is the truth. This is the
@@ -711,7 +746,7 @@ export class ContenteditableAdapter {
     // handler that checks the target before noting the key leaves `_returnMode` set to
     // INSERT, which the focus reclaim then restores. Escape "just moved the cursor left"
     // was exactly this (measured live, 2026-11-24).
-    if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; }
+    if (e.key === "Escape") { this._lastEscapeAt = Date.now(); this._returnMode = null; this._blurMoment = null; }
     if (e.__jsbareviSynthetic) return;           // a key WE dispatched (probe or edit)
     const target = e.composedPath?.()[0] ?? e.target;
     if (!(target === this.el || this.el.contains(target))) return;
@@ -742,7 +777,7 @@ export class ContenteditableAdapter {
     // ANOTHER extension blurred the field first (it sets `_returnMode` from the mode it
     // found), and the focus-reclaim then walks us straight back into INSERT. Clearing it
     // here is what makes Escape stick regardless of who saw the blur first.
-    if (key === "Esc") this._returnMode = null;
+    if (key === "Esc") { this._returnMode = null; this._blurMoment = null; }
     if (!wasInsert && (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)) {
       if (key === "v" || key === "V") this._selectionReturn = null;
     }
@@ -790,6 +825,7 @@ export class ContenteditableAdapter {
     // An Escape always wins over the mode the field would have come back in (see
     // focus-mode.js): the user asked to leave insert, a focus regain must not undo it.
     this._returnMode = null;
+    this._blurMoment = null;
     if (this.engine.mode === Mode.NORMAL && !this.engine.prompt) return false;
     const r = this.engine.feed("Esc");
     this._emitMode();
