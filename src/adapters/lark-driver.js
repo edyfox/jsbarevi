@@ -85,6 +85,33 @@ function modelOn() {
  * range is applied to the DOM selection first: the host owns that caret, and this driver
  * never writes a model that disagrees with the document the user can see.
  */
+/**
+ * Make the host absorb the DOM selection NOW.
+ *
+ * This one line is the difference between a working model edit and the symptom this whole
+ * seam was scoped down for. Measured in a live composer on 2026-12-11 (battery
+ * `lark-model-step`, `_local/scratchpad/ext-injection/lark-harness-2026-12-11.md`):
+ *
+ *   project [2,4) alone        -> host selection still at its own caret (6,0); a replace
+ *                                 inserted at 6 instead of replacing anything
+ *   project + this dispatch    -> host selection (2,2); `insertData("XY")` turned "abcdef"
+ *                                 into "abXYef", and a delete of [0,2) turned it into "XYef"
+ *
+ * The host pulls the DOM selection into its model through an EventDelegator that registers
+ * `selectionchange` on `document` (`messenger.asar`, `tt()`), so re-firing the event makes
+ * it read our projection synchronously instead of on the browser's schedule. Without it the
+ * model lags one step behind, which is exactly how "a range becomes a one-character
+ * deletion" happens.
+ */
+function syncSelection() {
+  try {
+    document.dispatchEvent(new Event("selectionchange", { bubbles: true }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function applyRange(el, from, to, text) {
   const host = hostEditorOf(el);
   if (!host) return false;
@@ -92,6 +119,8 @@ function applyRange(el, from, to, text) {
     // `projectRange` returns nothing to judge: the adapter never checks it either, and a
     // host that ignores the projection is caught by verify-after-write, not here.
     dom.projectRange(el, from, to);
+    // ...but the host will not see it until its own `selectionchange` handler runs, so ask.
+    syncSelection();
   }
   try {
     host.insertData(text === undefined ? "" : String(text));

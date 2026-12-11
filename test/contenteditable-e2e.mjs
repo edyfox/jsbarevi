@@ -509,11 +509,40 @@ const LARK_DRIVER_HOST = `<!doctype html>
     return { start, len: offsetOf(r.endContainer, r.endOffset) - start };
   };
 
+  // THE HOST'S SELECTION IS ITS OWN, AND IT LAGS. That is the measured behaviour of the real
+  // composer (2026-12-11): a projected DOM range does not reach the host's model until its
+  // own selectionchange handler runs, so an edit issued immediately after projecting lands on
+  // the PREVIOUS caret. This fixture reproduces that on purpose — the model selection is only
+  // refreshed by the event — otherwise the test would pass on a host that does not exist.
+  let modelSel = { start: 0, len: 0 };
+  document.addEventListener("selectionchange", () => {
+    const r = rangeNow();
+    if (r) modelSel = r;
+  });
+  window.modelSel = () => modelSel;
+  // The falsification witness: project, then edit WITHOUT the sync dispatch. On the real host
+  // this is where "a range became a one-character deletion" comes from.
+  window.__noSyncEdit = (from, to, text) => {
+    const nodes = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    let n; while ((n = w.nextNode())) nodes.push(n);
+    const at = (off) => {
+      let acc = 0;
+      for (const node of nodes) { if (off <= acc + node.data.length) return [node, off - acc]; acc += node.data.length; }
+      const last = nodes[nodes.length - 1];
+      return last ? [last, last.data.length] : [el, 0];
+    };
+    const a = at(from), b = at(to), r = document.createRange(), sel = getSelection();
+    r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]);
+    sel.removeAllRanges(); sel.addRange(r);
+    host.insertData(text);            // no selectionchange: the host still holds the old range
+    return model;
+  };
+
   const host = {
-    // the ONE edit primitive: retain(start).delete(len).insert(text) against the model
+    // the ONE edit primitive: retain(start).delete(len).insert(text) against the model,
+    // applied at whatever range the HOST believes its selection is
     insertData(text) {
-      const r = rangeNow();
-      if (!r) { window.driverLog.push("insertData:no-selection"); return; }
+      const r = modelSel;
       model = model.slice(0, r.start) + String(text || "") + model.slice(r.start + r.len);
       repaint(r.start + String(text || "").length);
       window.driverLog.push("insertData");
@@ -1437,6 +1466,20 @@ async function main() {
       check("...and the status line says the host refused it",
         await evaluate(nPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
       try { nPage.close(); } catch { /* ignore */ }
+    }
+
+    // The witness for why the driver fires `selectionchange`: the same host, the same edit,
+    // WITHOUT the sync — the range silently becomes the stale one the host still holds.
+    {
+      const wPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkdriver`);
+      await waitFor(wPage, "!!window.ready", 10000);
+      await sleep(150);
+      // Project [0,6) and edit with no sync: the host still holds (0,0), so "ZZ" is INSERTED
+      // at 0 and "alpha " survives untouched. Nothing is deleted, nothing is replaced.
+      const witness = await evaluate(wPage, `window.__noSyncEdit(0, 6, "ZZ")`);
+      check("without the sync the edit lands on the host's stale range",
+        witness, "ZZalpha beta gamma\ndelta");
+      try { wPage.close(); } catch { /* ignore */ }
     }
 
     // ---- a silent host clear must not be undone by a click or a focus ---------

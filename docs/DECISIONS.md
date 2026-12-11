@@ -1051,3 +1051,46 @@ already has text, and it tries to leave the composer empty.
 Not done, deliberately: `editor.execCommand` (rich-insert only, above), the rspack runtime
 import (a deeper hook for no capability), and turning `driverEdits` on before the probe has
 been read in a live composer.
+
+## The model edit needed one line: re-fire `selectionchange` (2026-12-11, 0.10.0)
+
+Measured in a live composer, with the probe battery, on the draft that had blocked two runs
+(text and numbers in `_local/scratchpad/ext-injection/lark-harness-2026-12-11.md`).
+
+**`insertData` alone is not enough, and this is why the seam was scoped down.** The host
+applies a change at the range IT believes is selected, and it learns that range from the DOM
+through its own `selectionchange` handler. So a projected DOM range does not reach the model
+in the same task:
+
+| what the driver did | result |
+|---|---|
+| project `[2,4)`, then `insertData("XY")` | model `abcdef` → `abcXY…`-style: the insert landed at the host's OWN caret, nothing replaced |
+| delete `[0,2)`, then `insertData("")` | nothing deleted |
+| project `[2,4)` and re-fire `selectionchange` on `document`, then `insertData("XY")` | host selection moved `(6,0) → (2,2)`, and `abcdef` became **`abXYef`** |
+| same shape, delete `[0,2)` | **`XYef`** |
+| same shape, delete one character | **`Xef`** |
+
+That is the whole fix: `dom.projectRange(...)` followed by
+`document.dispatchEvent(new Event("selectionchange", { bubbles: true }))` before `insertData`.
+The event is the host's own input: its EventDelegator registers `selectionchange` on
+`document` and resolves the nearest `[contenteditable]`, so re-firing it is not a hack, it is
+asking the host to read the selection it is already watching.
+
+**Why this also explains the original symptom.** A stale caret is exactly how "a range comes
+back as a one-character deletion" happens: the operation is issued against the range the host
+still holds, so a replace degrades into a small insert or a small delete. Two earlier payload
+generations fought that with `destructiveEdits: false`, then with synthetic Backspace keys —
+both treated the symptom. The cause was one missing event.
+
+**Two other things that measurement corrected, both now in the probe:**
+- `editor.getText()` is NOT the document. It returned a lone newline while the composer held
+  a 23-character draft, so it is zone-scoped and cannot judge an edit. The DOM is the oracle.
+- Empty lines in this composer are `\u200B\n\u200B\n\u200B`. Every comparison that did not strip
+  those read `applied: false` on edits that had, in fact, succeeded — which is how "the
+  battery reported all-false" can be a formatting artefact rather than a result.
+
+**Pinned by tests, including a falsification witness.** `test/contenteditable-e2e.mjs` now
+runs the Lark driver against a fixture whose selection *lags on purpose* (the model range is
+only refreshed by `selectionchange`): the driver's edit lands correctly, and a separate case
+proves the same host misplaces an edit when the sync is omitted. Without that fixture the test
+would pass against a host that does not exist.
