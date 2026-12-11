@@ -201,6 +201,19 @@ let escapeKeydownPending = false;
 let lastTabAt = 0;
 
 /**
+ * When the whole WINDOW last lost focus.
+ *
+ * A focus loss with no pointer press is normally a swallowed Escape, and the guard below
+ * corrects the mode and takes the focus back for exactly that case. But "the user clicked
+ * another app / another window" is also a focus loss with no pointer press — and treating it
+ * as an Escape forced NORMAL and cleared the remembered mode, which is why a composer left
+ * in INSERT came back in NORMAL (reported 2026-12-11, twice: the adapter-level fix had no
+ * effect because the guard got there first).
+ */
+let windowBlurAt = 0;
+globalThis.addEventListener?.("blur", () => { windowBlurAt = Date.now(); });
+
+/**
  * Focus policy for a field the engine owns — PORTED FROM INPUT VIM
  * (focus-manager.js). Their rule, and the reason it works regardless of who wins the
  * key race: **a focus loss that the user did not click away from is an Escape**, so the
@@ -230,6 +243,9 @@ function guardEscape(el, handle) {
       if (cur && cur.hasAttribute && cur.hasAttribute("data-jsbarevi-ui")) return;   // our command line
       if (cur && isTextField(cur)) { trace(`focusout -> ${nameOf(cur)} (another field)`); return; }
       if (pointerRecently()) { trace(`focusout -> ${nameOf(cur)} (pointer, leaving)`); return; }
+      // Leaving the WINDOW is the third way a focus loss happens without an Escape, and it
+      // has no pointer event on the page at all (see `windowBlurAt`).
+      if (Date.now() - windowBlurAt < 500) { trace(`focusout -> ${nameOf(cur)} (window, leaving)`); return; }
       if (Date.now() - lastTabAt < 300) { trace(`focusout -> ${nameOf(cur)} (Tab, leaving)`); return; }
       // The cap is per incident, not per session: it exists to stop a focus LOOP, and a
       // session that hit four steals would otherwise go permanently quiet — which is

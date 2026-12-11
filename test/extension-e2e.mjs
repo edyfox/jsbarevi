@@ -374,6 +374,32 @@ async function main() {
     await typeKeys(page, "x");
     check("and its next key acts as NORMAL", await evaluate(page, "document.getElementById('ce').textContent"), "ose");
 
+    // ---- a leave by leaving the WINDOW is not a swallowed Escape -----------------
+    // The guard corrects the mode and reclaims focus when a focus loss has no explanation.
+    // "Clicked another app / another window" is a focus loss with NO pointer event and no
+    // Escape, so the guard used to force NORMAL and clear the remembered mode — which is
+    // why a composer left in INSERT came back in NORMAL (reported 2026-12-11; the adapter
+    // fix was invisible because the guard got there first).
+    await typeKeys(page, "i");
+    check("INSERT before leaving by leaving the window",
+      await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "INSERT");
+    await evaluate(page, `(() => {
+      window.dispatchEvent(new Event("blur"));            // the window lost focus
+      document.getElementById('ce').blur();               // ...and the field went with it
+      document.getElementById('elsewhere').focus();       // focus is on a BUTTON, not a field
+    })()`);
+    await sleep(250);
+    check("a window leave is not reclaimed", await evaluate(page, "document.activeElement.id"), "elsewhere");
+    await evaluate(page, "document.getElementById('ce').focus()");
+    await sleep(200);
+    check("...and the composer comes back in the mode it was left in",
+      await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "INSERT");
+    check("...with no badge, because INSERT is the host's own state",
+      await evaluate(page, "getComputedStyle(document.querySelector('.jsbarevi-badge')).display"), "none");
+    await typeKeys(page, "<Esc>");
+    check("...and Escape still works afterwards",
+      await evaluate(page, "document.getElementById('ce').getAttribute('data-jsbarevi-mode')"), "NORMAL");
+
     // ---- an Escape whose KEYDOWN was swallowed (another extension, a key driver) ----
     // Only the keyup reaches us. Input Vim's fallback: handle Escape on keyup when the
     // keydown never arrived.

@@ -368,6 +368,17 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**The GUARD was the one forcing NORMAL (2026-12-12, 0.8.5).** Two adapter-level fixes did
+nothing in the field, and the trace from the reporter's own window said why: `blur-return
+{"mode":"NORMAL"}` — the engine was *already* NORMAL when it blurred. The content script's
+focus guard treats "a focus loss with no pointer press and no Tab" as a swallowed Escape
+(correct, that is the Input Vim rule) and it did so for a leave by leaving the window too:
+it called `handle.escape()` (NORMAL, and it clears the remembered mode) and then stole the
+focus back. The adapter never got a chance. The guard now has a third exemption next to
+pointer and Tab — a recent `window` blur — and says `focusout … (window, leaving)` in the
+trace. Lesson: the same question ("did the user leave, or was the focus taken?") is asked at
+two layers, and the guard answers first.
+
 **Leaving the WINDOW counts as leaving (2026-12-11).** The test for "the user left
 deliberately" was a pointer press outside the field alone, and a leave by clicking another app
 or another window has no pointer event on the page at all: measured in the OpenCode composer,
