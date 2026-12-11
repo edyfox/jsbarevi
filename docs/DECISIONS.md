@@ -1094,3 +1094,26 @@ runs the Lark driver against a fixture whose selection *lags on purpose* (the mo
 only refreshed by `selectionchange`): the driver's edit lands correctly, and a separate case
 proves the same host misplaces an edit when the sync is omitted. Without that fixture the test
 would pass against a host that does not exist.
+
+**Placement is not a command: read the range back before writing (2026-12-11, 0.10.4).**
+
+Carrying on from the entry above. Once the range is built from the host's own position objects
+(0.10.3), a caret converts perfectly — measured on a three-line composer, `0 → 0`,
+`4 → line 1 offset 0 → 4`, `8 → line 2 offset 0 → 8`, `11 → 11` — and a cross-line REPLACE
+landed exactly (`aaa/bbb/ccc` with `[4,7)` replaced became `aaa/XY/ccc`). But a cross-line
+DELETE whose end sat on a line start applied **one character too many**: `[4,8)` produced
+`aaa/cc` instead of `aaa/ccc`.
+
+So the same placement strategy is exact in one shape and off by one in another, which means no
+offset formula is going to be right in general. The driver now treats placement as a claim to
+be checked:
+
+1. place (host positions → `setSelection`; then the same plus `updateBrowserSelection`; then
+   the DOM bridge + `selectionchange`);
+2. read the host's own `toPosition()` and accept **only** an exact `{start, len}`;
+3. if none of the strategies agrees, **refuse** the edit and let the adapter report it.
+
+A refused edit is a visible error on a status line. A mis-placed one silently eats a character,
+which is the failure this whole seam exists to remove. The check costs one `getSelection()` per
+commit, and a host that exposes no selection object falls back to the DOM bridge unverified
+(documented, because verification is impossible there and the fixture depends on it).

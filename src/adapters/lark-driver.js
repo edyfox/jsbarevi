@@ -137,44 +137,97 @@ bb" replaced
  * absorb the selection, and read back the position object it produced. Those objects are what
  * `setSelection({start, end})` wants, so the range never leaves the host's own coordinate space.
  */
-function hostPosition(el, offset) {
+/** The host's own flat idea of its selection: `{start, len}`. */
+function hostRange(host) {
+  try {
+    const r = selectionOf(host).getSelection();
+    const p = r.toPosition();
+    return { start: p.start, len: p.len };
+  } catch {
+    return null;
+  }
+}
+
+/** A collapsed caret at `offset`, read back as the host's own position object. */
+function hostPosition(el, host, offset) {
   try {
     dom.setCursorAt(el, offset);
     syncSelection();
-    const range = selectionOf(hostEditorOf(el))?.getSelection();
+    const range = selectionOf(host).getSelection();
     return (range && range.start) || null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Put the host's selection on flat `[from, to)`, and PROVE it before anyone writes.
+ *
+ * Measured 2026-12-11 on a three-line composer: a collapsed caret converts perfectly
+ * (0->0, 4->line 1 offset 0->4, 8->line 2 offset 0->8, 11->11), a cross-line REPLACE
+ * landed exactly, and a cross-line DELETE whose end sat on a line start applied one
+ * character too many (`aaa\nbbb\nccc` minus `[4,8)` came out `aaa\ncc`).
+ *
+ * So placement is not trustworthy in one shot, and the difference between "the range I asked
+ * for" and "the range the host will apply" is exactly the thing that made `u` unreliable. The
+ * answer is not a cleverer offset formula: it is to place, read the host's own `toPosition()`,
+ * and accept ONLY an exact match — trying the next strategy otherwise, and refusing if none
+ * of them agrees. A refused edit is reported by the adapter; a mis-placed one silently eats a
+ * character.
+ */
+function placeRange(el, host, from, to) {
+  const want = { start: from, len: to - from };
+  // Verification needs the host to expose its own selection. If it does not (a stripped build,
+  // or the e2e fixture), there is nothing to check against and the DOM bridge is all there is.
+  if (!hostRange(host)) {
+    dom.projectRange(el, from, to);
+    syncSelection();
+    return true;
+  }
+  const matches = () => {
+    const p = hostRange(host);
+    return !!p && p.start === want.start && p.len === want.len;
+  };
+  const strategies = [
+    // 1. two host positions, as the host reports them
+    () => {
+      const end = hostPosition(el, host, to);
+      const begin = hostPosition(el, host, from);
+      if (!begin || !end) return false;
+      const sel = selectionOf(host);
+      sel.setSelection({ start: begin, end });
+      return true;
+    },
+    // 2. the same, then let the host write it back to the DOM (it may normalize)
+    () => {
+      if (!strategies[0]()) return false;
+      const sel = selectionOf(host);
+      if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
+      return true;
+    },
+    // 3. the DOM bridge: exact for single-line ranges, off by one across a line boundary
+    () => {
+      dom.projectRange(el, from, to);
+      syncSelection();
+      return true;
+    },
+  ];
+  for (const strategy of strategies) {
+    try {
+      if (!strategy()) continue;
+    } catch {
+      continue;
+    }
+    if (matches()) return true;
+  }
+  return false;
+}
+
 function applyRange(el, from, to, text) {
   const host = hostEditorOf(el);
   if (!host) return false;
   if (from !== to || text) {
-    let placed = false;
-    const sel = selectionOf(host);
-    if (sel && typeof sel.setSelection === "function" && typeof sel.getSelection === "function") {
-      // Both endpoints BEFORE either is used: `start`/`end` may be live references, so reading
-      // them after moving the selection again could hand us a mutated pair.
-      const end = hostPosition(el, to);
-      const start = hostPosition(el, from);
-      if (start && end) {
-        try {
-          sel.setSelection({ start, end });
-          if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
-          placed = true;
-        } catch {
-          placed = false;
-        }
-      }
-    }
-    if (!placed) {
-      // Fallback: the DOM is the bridge, and the event makes the host read it now. Exact for
-      // single-line ranges, which is what the e2e fixture pins.
-      dom.projectRange(el, from, to);
-      syncSelection();
-    }
+    if (!placeRange(el, host, from, to)) return false;
   }
   try {
     host.insertData(text === undefined ? "" : String(text));

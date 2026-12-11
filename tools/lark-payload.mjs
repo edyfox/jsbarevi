@@ -412,33 +412,40 @@ function main() {
     // this battery reports the position OBJECTS and then exercises cross-line edits THROUGH
     // the driver (the shape undo produces), instead of calling insertData directly.
     var jobs = [
-      { name: "clear", want: "", go: function () { select(0, 4000); sync(); host.insertData(""); } },
+      // Each edit starts from a KNOWN text: chaining them made the previous run's corruption
+      // impossible to attribute to a step.
       { name: "seed-3-lines", want: "aaa" + NL + "bbb" + NL + "ccc", go: function () {
-        select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
+        select(0, 4000); sync(); host.insertData("");
+        select(0, 0); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
       } },
-      { name: "caret-0", want: null, go: function () { caretAt(0); } },
-      { name: "caret-4-line2", want: null, go: function () { caretAt(4); } },
-      { name: "caret-8-line3", want: null, go: function () { caretAt(8); } },
-      { name: "caret-11-end", want: null, go: function () { caretAt(11); } },
-      // production path, cross-line: replace the whole second line
-      { name: "driver-replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
+      // cross-line replace: the shape that landed exactly last run
+      { name: "replace-line-2", want: "aaa" + NL + "XY" + NL + "ccc", go: function () {
         driver.deleteRange(el, 4, 7);
         driver.insertTextAt(el, 4, "XY");
       } },
-      // production path, the shape an undo of a line deletion produces
-      { name: "driver-delete-line-2", want: "aaa" + NL + "ccc", go: function () {
+      // cross-line delete whose END sits on a line start: the shape that over-deleted by one,
+      // and therefore the one the placement verification exists to catch
+      { name: "delete-line-2", want: "aaa" + NL + "ccc", go: function () {
+        select(0, 4000); sync(); host.insertData("aaa" + NL + "bbb" + NL + "ccc");
         driver.deleteRange(el, 4, 8);
       } },
-      // the structural case o/O uses: one newline at the end of line 1, through the driver
-      { name: "driver-paragraph-end-of-1", want: "aaa" + NL + NL + "ccc", go: function () {
-        driver.deleteRange(el, 4, 8);              // back to "aaa\\nccc"
-        driver.insertParagraphAt(el, 3);           // one break at the end of line 1
+      // single-line control: deleting the first line INCLUDING its terminator is the
+      // cross-line shape with no trailing line start, so it isolates the ambiguity
+      { name: "delete-first-line-with-terminator", want: "ccc", go: function () {
+        select(0, 4000); sync(); host.insertData("aaa" + NL + "ccc");
+        driver.deleteRange(el, 0, 4);
       } },
-      // setText first, deliberately: it is a whole-document write and cannot inherit a range
-      // rounding error, so the draft comes back exactly.
+      // the structural case o/O uses, on a fresh single line
+      { name: "paragraph-end-of-line", want: "aaa" + NL + "bbb", go: function () {
+        select(0, 4000); sync(); host.insertData("aaabbb");
+        driver.insertParagraphAt(el, 3);
+      } },
+      // restore: whole-document write first (no range rounding), then trim anything past the
+      // saved length. The previous run left a trailing blank line, which is why.
       { name: "restore", want: saved, go: function () {
-        if (typeof host.setText === "function") { host.setText(saved); return; }
-        select(0, 4000); sync(); host.insertData(saved);
+        if (typeof host.setText === "function") { host.setText(saved); }
+        else { select(0, 4000); sync(); host.insertData(saved); }
+        select(saved.length, 4000); sync(); host.insertData("");
       } },
     ];
     var run = function () {
