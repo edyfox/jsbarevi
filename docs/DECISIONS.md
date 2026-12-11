@@ -1927,3 +1927,39 @@ than diverge — that is the same class of decision as `no-structural-api`.
 
 Tests: 206 / 0, and `/larkmodel` asserts the refresh call happened for a break (a fixture whose host
 exposes `_forceRefresh` the way the app does).
+
+**0.14.5: the render path, read instead of bisected (Opus-5.5 static analysis of the containers).**
+
+The reporter's criticism was correct: the previous rounds bisected a black box. A read-only analysis of
+`messenger.asar` (every claim below carries an entry + byte offset in `/tmp/opencode/lark-read/FINDINGS.md`)
+produced the mechanism in one pass:
+
+| fact | code |
+|---|---|
+| `ContentState.apply` is MODEL ONLY: it normalizes, applies per zone, then `triggerChangeCbk` | `a8789d1380.js@111235` |
+| that callback is **deferred** (`Promise.resolve().then`) and cancellable (`task.canceled`), and the React rebuild is **key-gated** | `88018/f673cd6624.js@187799` |
+| a span's text is written only when its `offset` changes or its op had `enter`; `offset` accumulates `op.insert.length`, and a MARKER OP HAS NO INSERT | `88018@15096`, `88018@3589` |
+| `_forceRefresh(zoneId, lineIndexes)` is the only SYNCHRONOUS model→DOM push: clone the line, **re-key** it, clone `_node`, splice, `handleRefresh` → `setState` | `a8789d1380.js@120207`, `88018@188345` |
+| the host calls it exactly once, for an iPad IME repair | `@101589` |
+| a paragraph break is TWO cells: `insertEnter()` + `insertLineMarker(lineAttributes)` | `887104@87502` |
+| `getModelText()` contains no `*` (non-text cells read as a space); `getText()` substitutes `*` then strips it when marked — it is the marker-free oracle | `@128998`, `@130667` |
+
+That explains every symptom at once: text edits repaint when the op count changes (offset moves) and do
+not when it doesn't; a marked line takes a `WrapperItem` branch whose key is a content hash, so the
+re-key is what forces a remount; and `apply` alone never guarantees any of it.
+
+0.14.5 acts on the code:
+
+- **read** builds the document from `line.getText()` (marker already removed) per line, instead of
+  `getModelText()` plus our own strip-one-character arithmetic;
+- **every model write** is followed by `_forceRefresh(zoneId, [touched lines ± 1])`, clamped to the
+  zone (the call has no null check and throws mid-loop on an out-of-range index);
+- **a break** is `insertEnter()` + `insertLineMarker(attrs)` — the host's own two cells — then the
+  refresh on `[line, line+1]`;
+- every write reports `lark-refresh {zone, lines, keysChanged, domMatch, nodeLen}`: the key must have
+  changed and the line's `_node.textContent` must equal the line's own `getText()`. "Did the view take
+  the model" is now a measurement, not a hope.
+
+209 + 26 tests green. What remains opinion-free: if `keysChanged`/`domMatch` come back short in live
+use, the analysis's open questions (two kit copies, two zone renderers, wrapper plugins per business)
+say exactly where to look next - and it lists what is statically unknowable instead of guessing.

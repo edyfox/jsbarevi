@@ -648,6 +648,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     hasLineMarker: () => isMarker(i),
     // The host copies these onto the line a break creates (getLineAttributes().toMap()).
     getLineAttributes: () => ({ toMap: () => (isMarker(i) ? { lmkr: 1 } : {}) }),
+    // The host's own accessor: content with the line marker already removed.
+    getText: () => lines[i] + (term(i) ? "\\n" : ""),
   });
 
   // offsetToPoint / pointToOffset, as shipped: a flat position that lands on a line's end

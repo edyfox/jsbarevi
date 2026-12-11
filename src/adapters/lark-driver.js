@@ -290,23 +290,32 @@ function markerTable(zone, raw) {
   let markers = 0;
   let count = 0;
   try { count = zone.state.length(); } catch { count = 0; }
+  const parts = [];
   for (let i = 0; i < count; i++) {
     let line = null;
     try { line = zone.state.getLine(i); } catch { line = null; }
-    const text = line && typeof line.getModelText === "function" ? String(line.getModelText()) : "";
+    // THE HOST'S OWN TEXT ACCESSOR. `line.getText()` is the line's content with its line marker
+    // already removed (it substitutes it, then slices it off); `getModelText()` is the raw cell
+    // string, where a marker is a cell the host renders as a space. Building the document from
+    // `getText()` is therefore exact, and needs no "strip one character" arithmetic of ours.
+    let text = "";
+    try {
+      text = line && typeof line.getText === "function"
+        ? String(line.getText())
+        : (line && typeof line.getModelText === "function" ? String(line.getModelText()) : "");
+    } catch { text = ""; }
     let marker = false;
     try { marker = !!(line && typeof line.hasLineMarker === "function" && line.hasLineMarker()); } catch { marker = false; }
-    const hostLen = text.length;
-    const visLen = Math.max(0, hostLen - (marker ? 1 : 0));
+    let hostLen = text.length;
+    try { hostLen = line && typeof line.length === "function" ? Number(line.length()) : text.length; } catch { hostLen = text.length; }
+    const visLen = text.length;
     rows.push({ vStart: visible, hStart: host, visLen, hostLen, marker });
+    parts.push(text);
     if (marker) markers++;
     visible += visLen;
     host += hostLen;
   }
-  const table = { rows, visibleLen: visible, hostLen: host, markers };
-  // The text the user can see, per the host's own convention.
-  table.visible = rows.map((r) => String(raw).slice(r.hStart + (r.marker ? 1 : 0), r.hStart + r.hostLen)).join("");
-  return table;
+  return { rows, visibleLen: visible, hostLen: host, markers, visible: parts.join("") };
 }
 
 /** A visible offset (the adapter's space) as a model offset (the host's space). */
@@ -851,9 +860,34 @@ function refreshLines(zone, visibleFrom, visibleTo) {
     };
     const first = lineOf(Math.min(a, b));
     const last = lineOf(Math.max(a, b));
+    // IN RANGE ONLY: `_forceRefresh` does `zone.getLine(r).clone()` with no null check, so an index
+    // past the last line throws mid-loop and abandons the rest of the refresh.
+    let max = 0;
+    try { max = Math.max(0, zone.state.length() - 1); } catch { max = last + 1; }
     const want = [];
-    for (let i = Math.max(0, first - 1); i <= last + 1; i++) want.push(i);
+    for (let i = Math.max(0, first - 1); i <= Math.min(max, last + 1); i++) want.push(i);
+    // THE SELF-CHECK, per write. `_forceRefresh` re-keys each line and remounts it, so a successful
+    // refresh is observable twice: the key changed, and the line's node now carries the line's own
+    // text. Reporting both turns "did the view take the model?" into a field instead of an opinion.
+    let keysBefore = [];
+    try { keysBefore = want.map((i) => { const l = zone.state.getLine(i); return l && typeof l.getKey === "function" ? l.getKey() : null; }); } catch { keysBefore = []; }
     content._forceRefresh(zone.zoneId, want);
+    let keysChanged = 0;
+    let domMatch = 0;
+    let nodeLen = null;
+    try {
+      for (let i = 0; i < want.length; i++) {
+        const line = zone.state.getLine(want[i]);
+        if (!line) continue;
+        if (typeof line.getKey === "function" && line.getKey() !== keysBefore[i]) keysChanged++;
+        const text = typeof line.getText === "function" ? String(line.getText()) : "";
+        const node = line._node;
+        const dom = node && typeof node.textContent === "string" ? node.textContent.replace(/\u200b/g, "") : null;
+        if (dom !== null && dom.replace(/\n+$/, "") === text.replace(/\n+$/, "")) domMatch++;
+        if (dom !== null) nodeLen = dom.length;
+      }
+    } catch { /* the self-check must never break a write */ }
+    reportRefresh({ zone: String(zone.zoneId).slice(0, 8), lines: want, keysChanged, domMatch, nodeLen });
     return true;
   } catch { return false; }
 }
@@ -873,11 +907,10 @@ function applyStructuralBreak(zone, hostOffset, hostLen, attrs) {
       cs.retain(hostOffset);
       if (hostLen) cs.delete(hostLen);
       cs.insertEnter();
-      // ONLY when there is something to copy: `insertLineMarker({})` inserts a literal marker
-      // character on the class we can reach, which poisons the document.
-      if (attrs && typeof cs.insertLineMarker === "function" && Object.keys(attrs).length > 0) {
-        cs.insertLineMarker(attrs);
-      }
+      // TWO CELLS, like the host's Return handler: the break op AND the line marker carrying the
+      // source line's attributes. A line without `lmkr` is a shape this editor never produces, and
+      // its renderer treats marked and unmarked lines differently (`_getLineWrappers`).
+      if (typeof cs.insertLineMarker === "function") cs.insertLineMarker(attrs || {});
       const content = zone.host.getContentState();
       content.apply(cs);
       let refreshed = false;
@@ -912,6 +945,13 @@ function reportBreak(detail) {
   try {
     globalThis.__jsbareviReport?.("lark-break", JSON.stringify(detail).slice(0, 400));
   } catch { /* diagnostics must not be able to break a gesture */ }
+}
+
+/** One beacon per write: did the host re-key and re-render the lines we touched? */
+function reportRefresh(detail) {
+  try {
+    globalThis.__jsbareviReport?.("lark-refresh", JSON.stringify(detail).slice(0, 400));
+  } catch { /* diagnostics must never break a write */ }
 }
 
 /** A refused range, with the numbers that explain the refusal. */
