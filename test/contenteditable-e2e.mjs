@@ -635,6 +635,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     getModelText: () => (isMarker(i) ? "*" : "") + lines[i] + (term(i) ? "\\n" : ""),
     length: () => lineLen(i),
     hasLineMarker: () => isMarker(i),
+    // The host copies these onto the line a break creates (getLineAttributes().toMap()).
+    getLineAttributes: () => ({ toMap: () => (isMarker(i) ? { lmkr: 1 } : {}) }),
   });
 
   // offsetToPoint / pointToOffset, as shipped: a flat position that lands on a line's end
@@ -767,12 +769,41 @@ const LARK_MODEL_HOST = `<!doctype html>
     paint();
   };
 
+  // THE HOST'S OWN BREAK PRIMITIVE. The app builds a paragraph break as
+  //   retain(start).delete(len).insertEnter().insertLineMarker(lineAttributes)
+  // and applies it to the content state. This is that class, reachable through the same registry
+  // the host resolves Range from, so the driver's structural path is exercised for real.
+  let lineMarkerApplied = null;
+  class FixtureChangeset {
+    constructor(input) { this.__ops = []; this.zoneId = input && input.zoneId; }
+    retain(n) { this.__ops.push({ t: "retain", n }); return this; }
+    delete(n) { this.__ops.push({ t: "delete", n }); return this; }
+    insert(str) { this.__ops.push({ t: "insert", s: String(str) }); return this; }
+    insertEnter() { this.__ops.push({ t: "enter" }); if (noisy) this.__ops.push({ t: "enter" }); return this; }
+    insertLineMarker(attrs) { this.__ops.push({ t: "marker", a: attrs }); return this; }
+  }
+
   const contentState = {
     content: new Map([["zone-c", zoneC], [zoneId, zone], ["zone-b", zoneB]]),
     getZoneState: (id) => (id === zoneId ? zone : (id === "zone-b" ? zoneB : (id === "zone-c" ? zoneC : null))),
+    // Apply a changeset in op order. A break is "enter"; the marker op records the attributes the
+    // host copies onto the new line, which is the half a text newline can never carry.
+    apply(cs) {
+      let at = 0;
+      for (const op of (cs && cs.__ops) || []) {
+        if (op.t === "retain") { at += op.n; continue; }
+        if (op.t === "delete") { apply(at, op.n, ""); continue; }
+        if (op.t === "insert") { apply(at, 0, op.s); at += op.s.length; continue; }
+        if (op.t === "enter") { apply(at, 0, "\\n"); at += 1; continue; }
+        if (op.t === "marker") { lineMarkerApplied = op.a && Object.keys(op.a); }
+      }
+      window.driverLog.push("changeset");
+    },
   };
   const host = {
-    editor: { selection },
+    // The registry the host resolves classes through (it uses it for Range), so the structural
+    // path can reach the same class the host itself would use for a paragraph break.
+    editor: { selection, modulesContainer: new Map([["Changeset", FixtureChangeset]]) },
     insertData(text) {
       const p = selection.getSelection().toPosition();
       const body = noisy && String(text) === "\\n" ? "\\n\\n" : (text === undefined ? "" : String(text));
@@ -860,6 +891,7 @@ const LARK_MODEL_HOST = `<!doctype html>
     paint();
   };
   window.deadText = () => el.textContent;
+  window.lineMarkerApplied = () => lineMarkerApplied;
   // Put the HOST's selection in the other zone, as a composer with a quoted/reply area can.
   window.selectOtherZone = () => {
     sel = { start: { zoneId: "zone-b", line: 0, offset: 0 }, end: { zoneId: "zone-b", line: 0, offset: 0 } };
@@ -1837,6 +1869,20 @@ async function main() {
         await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
       check("...and the settled document is the text plus exactly one newline",
         await evaluate(mPage, "window.readDriver()"), "aaa\nbbb");
+      // THE HOST'S OWN BREAK, end to end: the class is resolved, insertEnter splits the line and
+      // insertLineMarker carries the line's attributes onto the new one - the half a text newline
+      // cannot express. Then the caret, from the same model.
+      await evaluate(mPage, "window.setLines(['aaa','bbb','ccc'])");
+      const broke = await evaluate(mPage, `(() => {
+        const d = window.driver, el = window.editor;
+        const before = d.read(el);
+        const ok = d.insertParagraphAt(el, 7);      // before the last line
+        return JSON.stringify({ ok, before, after: d.read(el), marker: window.lineMarkerApplied() });
+      })()`);
+      check("o/O inserts the host's own structural break", JSON.parse(broke).ok, true);
+      check("...one newline, in the right place", JSON.parse(broke).after, "aaa\nbbb\n\nccc");
+      check("...and it carried the line's attributes onto the new line",
+        JSON.parse(broke).marker !== null, true);
       // THE CARET, in the SAME coordinate system as the text. This is the half that historically
       // could only be bought by breaking the other half.
       check("o/O writes the caret in the host's own coordinates",
@@ -1844,7 +1890,7 @@ async function main() {
       check("...and the host's caret is exactly where the new line starts",
         await evaluate(mPage, `window.pos().start === 4 && window.pos().len === 0`), true);
       check("...while the document is untouched by the caret write",
-        await evaluate(mPage, "window.readDriver()"), "aaa\nbbb");
+        await evaluate(mPage, "window.driver.read(window.editor)"), "aaa\nbbb\n\nccc");
       await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = false; window.setLines(["aaabbb"])`);
       check("with breakEdits off o/O is refused, not faked",
         await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
@@ -1995,7 +2041,9 @@ async function main() {
       await sleep(80);
       await typeKeys(oPage, "o");
       await sleep(250);
-      check("o opens exactly one line, not two", await lines(), before + 1);
+      // A FLAT host has no line model: "\n" IS the line, so the text path is the correct answer
+      // here. The refusal below applies to hosts that own a block model.
+      check("o opens exactly one line on a flat host", await lines(), before + 1);
       // The diff that follows a structural edit may legitimately go through the model (it is a
       // text change); what must NOT happen is the paragraph break itself being faked, which is
       // what produced two breaks and a mangled composer. So assert the text is stable instead.

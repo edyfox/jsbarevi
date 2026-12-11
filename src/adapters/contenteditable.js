@@ -1000,7 +1000,18 @@ export class ContenteditableAdapter {
     // reposition the caret on the next tick because the host's DOM updates settle later.
     const entry = this.engine.insertEntry;
     if (entry && (entry.kind === "o" || entry.kind === "O") && !this._slow) {
-      if (this._openLineEntry(entry.kind, prev, next)) {
+      const opened = this._openLineEntry(entry.kind, prev, next);
+      if (opened === "blocked") {
+        // THE GESTURE IS FORBIDDEN ON THIS HOST. Completing it through the text path is what kept
+        // producing the old caret bug while every layer below claimed to refuse: a text newline is
+        // not a structural break, so the host settles the caret wherever its own line model says.
+        // Restore the buffer to the document and do nothing.
+        this._lastText = this.driver.read(this.el);
+        this.engine.setText(fromField(this._lastText), Math.min(this.engine.cursor, this._lastText.length));
+        this.onStatus?.("o/O is off on this host until the line break is model-native", "error");
+        return;
+      }
+      if (opened) {
         this._lastText = this.driver.read(this.el);
         this._dispatchInput();
         this._verifySoon();
@@ -1187,7 +1198,13 @@ export class ContenteditableAdapter {
       ? (at > 0 && prev[at - 1] === "\n" ? at - 1 : at)
       : lineStart;
     traceState("open-line", { kind, at, lineStart, anchor, blocks: blocks.length });
-    if (!this.driver.insertParagraphAt(this.el, anchor)) return false;
+    if (!this.driver.insertParagraphAt(this.el, anchor)) {
+      // Three outcomes, and they are NOT the same thing:
+      //   "blocked" - the host forbids the gesture: the caller must not complete it as text
+      //   false     - not a structural candidate (flat host, a non-newline diff): fall through
+      if (typeof this.driver.lineOpenBlocked === "function" && this.driver.lineOpenBlocked()) return "blocked";
+      return false;
+    }
     let text = this.driver.read(this.el);
     if (text !== next) {
       this.driver.insertParagraphAt(this.el, anchor);                           // mid-block split needs two
