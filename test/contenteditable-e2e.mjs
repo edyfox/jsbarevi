@@ -673,6 +673,18 @@ const LARK_MODEL_HOST = `<!doctype html>
     offsetToPoint: (n) => ({ zoneId: "zone-b", line: 0, offset: n }),
     getContainer: () => otherEl,
   };
+  // THE LIVE FAILURE, reproduced: a STALE zone that still renders into this very composer but
+  // holds a previous draft. It is inserted before the real zone on purpose, because "first zone
+  // whose container matches" is exactly the rule that refused every edit on 2026-12-11 22:53.
+  const staleText = "This is a test\\n";
+  const zoneC = {
+    getModelText: () => staleText,
+    length: () => 1,
+    getLine: () => ({ getModelText: () => staleText, length: () => staleText.length, hasLineMarker: () => false }),
+    pointToOffset: (p) => p.offset,
+    offsetToPoint: (n) => ({ zoneId: "zone-c", line: 0, offset: n }),
+    getContainer: () => el,
+  };
 
   // ---- the selection: the host's own, not the DOM's ------------------------
   let sel = { start: { zoneId, line: 0, offset: 0 }, end: { zoneId, line: 0, offset: 0 } };
@@ -739,8 +751,8 @@ const LARK_MODEL_HOST = `<!doctype html>
   };
 
   const contentState = {
-    content: new Map([[zoneId, zone], ["zone-b", zoneB]]),
-    getZoneState: (id) => (id === zoneId ? zone : (id === "zone-b" ? zoneB : null)),
+    content: new Map([["zone-c", zoneC], [zoneId, zone], ["zone-b", zoneB]]),
+    getZoneState: (id) => (id === zoneId ? zone : (id === "zone-b" ? zoneB : (id === "zone-c" ? zoneC : null))),
   };
   const host = {
     editor: { selection },
@@ -788,6 +800,9 @@ const LARK_MODEL_HOST = `<!doctype html>
   });
 
   globalThis.__larkVimCfg = { driverEdits: !q.has("inert") };
+  // The beacon sink, so a test can assert what the driver REPORTED, not only what it did.
+  window.reports = [];
+  globalThis.__jsbareviReport = (src, detail) => { window.reports.push(src + "|" + String(detail).slice(0, 240)); };
   paint();                                  // the fixture starts with a document, like a real one
   window.handle = attach(el, { editorUrl: "", driver: larkDriver });
   window.editor = el;
@@ -1735,7 +1750,11 @@ async function main() {
         await evaluate(mPage, `window.map().lines.map(l => [l.len, l.start, l.end])`),
         [[17, 0, 16], [6, 17, 22]]);
       check("the zone comes from the field's own container",
-        await evaluate(mPage, "window.map().zoneFrom"), "container");
+        await evaluate(mPage, "window.map().zoneFrom"), "container+agree");
+      check("...and a stale zone rendering into the same field is NOT chosen",
+        await evaluate(mPage, "window.map().zoneId"), "zone-a");
+      check("...which the candidate list shows explicitly",
+        await evaluate(mPage, `window.map().cands.some(c => c.startsWith("zone-c@container@no"))`), true);
       check("...and the two rulers agree on the document",
         await evaluate(mPage, "window.map().agree"), true);
 
@@ -1778,14 +1797,17 @@ async function main() {
       check("...and the document is untouched",
         await evaluate(mPage, "window.readDriver()"), "aaabbb");
 
-      // A stale model must never take the edit: the DOM is what the user can see.
-      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"]); window.makeStale()`);
+      // A stale model must never be trusted for a READ, and it must not dead-end the field: the
+      // first live run refused every deletion when the model disagreed and the reporter lost
+      // `x` and `dw` for it. Degrading to the pre-0.12 projection is the correct floor.
+      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"]); window.makeStale(); window.reports.length = 0`);
       const beforeStale = await evaluate(mPage, "window.readDriver()");
       check("a stale model is not trusted for a read",
         await evaluate(mPage, "window.readDriver()"), "aaa\nbbb\nccc");
-      check("a stale model refuses the edit instead of writing into it",
-        await evaluate(mPage, `window.driver.deleteRange(window.editor, 0, 3)`), false);
-      check("...and nothing moved", await evaluate(mPage, "window.readDriver()"), beforeStale);
+      check("a stale model degrades to the previous path instead of refusing",
+        await evaluate(mPage, `window.driver.deleteRange(window.editor, 0, 3)`), true);
+      check("...and it says so, naming the zone and both texts",
+        await evaluate(mPage, `window.reports.some(r => r.startsWith("lark-range|") && r.includes("stale-model"))`), true);
       try { mPage.close(); } catch { /* ignore */ }
     }
     {

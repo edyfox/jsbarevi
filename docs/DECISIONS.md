@@ -1432,3 +1432,39 @@ it, and the edit still landing on the field's own document. 176 pass / 0 fail.
 
 Still owed and unchanged: `o`/`O` report "refused" BY DESIGN while `breakEdits` is false, and
 the live `lark-model-map` run is what decides the ruler (and the break).
+
+**0.12.2: rank the zones, prefer the one that describes the field, and never refuse (same night).**
+
+The second live run was more informative and worse in one respect: `x` and `dw` still refused
+while `A` worked (it only moves the caret into INSERT), `F10` produced nothing visible, and the
+one beacon that fired said exactly why:
+
+```
+lark-range {"why":"stale-model","from":13,"len":1,
+            "model":"This is a test\\n",          <- the zone we read
+            "dom":"aaa\\nbbb\\n…"}                 <- the field
+```
+
+So the content state's FIRST zone whose container matched was a stale one that still renders
+into this composer. Two corrections:
+
+1. **Containment is ranked, not tested.** `root === node` (the field itself) beats a loose
+   ancestor/descendant match, nearer wins a tie, then the selection, then the remembered id. And
+   among those candidates **the one whose text IS the field's text wins** — that is the only
+   test that separates "this zone describes what the user sees" from "this zone exists". The map
+   reports the whole candidate list (`zone-c@container@no`), so the next run cannot hide it.
+2. **Never worse than the last known-good.** Refusing a deletion when the model disagreed cost
+   the reporter `x` and `dw`; 0.11.12 did the DOM projection for every edit and those worked, so
+   a disagreement now degrades to that path instead of refusing. The model path is the upgrade;
+   it is not allowed to take the previous generation's behaviour away with it.
+
+**A silent instrument is a broken instrument.** `F10` (the battery) refuses on a composer that
+holds a draft — correct, it mutates — but the refusal was only in the log, so from the reporter's
+side it "did nothing", twice. The payload now also reports `lark-model-map` ONCE PER PAGE on the
+first eligible focus, with `driverEdits` on: read-only, no key press, no draft touched. The
+ruling on the coordinate system no longer depends on remembering to press a function key.
+
+Test witness: `/larkmodel` now seeds a stale zone rendering into the same composer, ordered first
+in the content state — the exact shape that refused every edit at 22:53 — and asserts the
+agreeing zone is the one chosen, plus that a disagreement degrades and says `stale-model` with
+both texts. 178 pass / 0 fail.

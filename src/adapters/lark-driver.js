@@ -154,37 +154,50 @@ function zoneIdsOf(content) {
 }
 
 /**
- * Which zone this FIELD is rendered from.
+ * Which zones COULD be the one this field renders, best first.
  *
- * The container decides, not the selection. A composer can hold more than one zone (the body,
- * and a quoted/reply zone), and the selection may be sitting in one that is not the element we
- * were attached to — in which case `getModelText()` describes a different document and every
- * edit refuses. So: the zone whose root contains this node wins; the selection's zone and the
- * remembered one are fallbacks, and the caller reports which one answered.
+ * A composer's content state can hold more than one zone, and the ones that do not represent
+ * this field are not harmless: the first live run of 0.12.1 read `"This is a test\n"` from a
+ * stale zone while the composer held a different draft, so every edit refused. Two rules follow:
+ *
+ *   1. the CONTAINMENT has to be ranked, not just tested. `root === node` is the field itself;
+ *      a loose ancestor/descendant match is much weaker, and the nearest one wins a tie, so a
+ *      stale editor root that still contains the new composer cannot outrank the composer.
+ *   2. among the zones that could render this field, the one whose text IS the field's text
+ *      wins. That is not circular - it is the only test that separates "this zone describes
+ *      what the user sees" from "this zone exists in the content state".
  */
-function zoneIdFor(content, host, node) {
-  const owns = (id) => {
-    let state = null;
-    try { state = content.getZoneState(id); } catch { return false; }
-    if (!state || typeof state.getContainer !== "function") return false;
-    let root = null;
-    try { root = state.getContainer(); } catch { return false; }
-    if (!root) return false;
-    return root === node || root.contains(node) || node.contains(root);
+function zoneCandidates(content, host, node) {
+  const out = [];
+  const seen = new Set();
+  const depth = (n) => { let d = 0; while (n) { d++; n = n.parentElement; } return d; };
+  const add = (id, rank, dist) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, rank, dist });
   };
   for (const id of zoneIdsOf(content)) {
-    if (owns(id)) return { zoneId: id, from: "container" };
+    let state = null;
+    try { state = content.getZoneState(id); } catch { state = null; }
+    let root = null;
+    try { root = state && typeof state.getContainer === "function" ? state.getContainer() : null; } catch { root = null; }
+    if (!root) continue;
+    if (root === node) add(id, 0, 0);
+    else if (node.contains(root)) add(id, 1, depth(root) - depth(node));
+    else if (root.contains(node)) add(id, 1, depth(node) - depth(root));
   }
   const sel = selectionOf(host);
-  if (sel && typeof sel.getSelection === "function") {
-    try {
-      const start = sel.getSelection() && sel.getSelection().start;
-      if (start && start.zoneId) return { zoneId: start.zoneId, from: "selection" };
-    } catch { /* unreadable selection is not a selection */ }
-  }
+  try {
+    const range = sel && typeof sel.getSelection === "function" ? sel.getSelection() : null;
+    const start = range && range.start;
+    if (start && start.zoneId) add(start.zoneId, 2, 0);
+  } catch { /* an unreadable selection is not a candidate */ }
   const cached = ZONES.get(node);
-  return cached ? { zoneId: cached, from: "cached" } : null;
+  if (cached) add(cached, 3, 0);
+  return out.sort((a, b) => a.rank - b.rank || a.dist - b.dist);
 }
+
+const RANK_NAME = ["container", "near-container", "selection", "cached"];
 
 /**
  * The zone being edited, resolved in the host's own terms.
@@ -199,15 +212,30 @@ function zoneOf(node) {
   try { content = host.getContentState(); } catch { return null; }
   if (!content || typeof content.getZoneState !== "function") return null;
 
-  const found = zoneIdFor(content, host, node);
-  if (!found) return null;
+  const candidates = zoneCandidates(content, host, node);
+  if (!candidates.length) return null;
 
-  let state = null;
-  try { state = content.getZoneState(found.zoneId); } catch { return null; }
-  if (!state || typeof state.getModelText !== "function" || typeof state.length !== "function") return null;
-  if (typeof state.offsetToPoint !== "function") return null;
-  ZONES.set(node, found.zoneId);
-  return { host, content, state, zoneId: found.zoneId, from: found.from };
+  let domText = null;
+  try { domText = dom.getFlatText(node); } catch { domText = null; }
+
+  let best = null;
+  for (const cand of candidates) {
+    let state = null;
+    try { state = content.getZoneState(cand.id); } catch { state = null; }
+    if (!state || typeof state.getModelText !== "function" || typeof state.length !== "function") continue;
+    if (typeof state.offsetToPoint !== "function") continue;
+    const entry = { host, content, state, zoneId: cand.id, from: RANK_NAME[cand.rank] || "rank" + cand.rank };
+    if (!best) best = entry;
+    if (domText === null) break;
+    const raw = modelTextOf(entry);
+    if (raw !== null && sameText(raw, domText)) {
+      ZONES.set(node, cand.id);
+      return { ...entry, from: entry.from + "+agree" };
+    }
+  }
+  if (!best) return null;
+  ZONES.set(node, best.zoneId);
+  return best;
 }
 
 /**
@@ -311,8 +339,9 @@ function applyRange(node, from, to, text) {
   if (stale) {
     reportRange({
       why: "stale-model", from, len,
+      zone: zone ? String(zone.zoneId).slice(0, 8) : null,
+      zoneFrom: zone ? zone.from : null,
       model: String(raw).slice(0, 60), dom: String(domText).slice(0, 60),
-      same: false,
     });
   }
 
@@ -328,19 +357,16 @@ function applyRange(node, from, to, text) {
       if (setRange(zone, from, raw.length - from) && insertThrough(zone, body)) return true;
     }
     reportRange({ why: "no-exact-range", from, len, visibleLen, rawLen: raw.length });
-  } else if (zone && stale && len > 0) {
-    // A deletion through the DOM, on a host whose model disagrees with the document, is exactly
-    // the fight this seam exists to end (per-tick deletes re-inserted by the host, 2026-11-24).
-    // An INSERT through the DOM is what this host did before 0.12.0 and is safe, so a stale
-    // model degrades to "inserts work, deletes refuse" rather than to a dead composer.
-    return false;
   }
 
-  // Last resort: the DOM projection the previous generation used. It is still the right answer
-  // for a host that exposes `insertData` but no model to address, and it is exact for the
-  // single-line ranges it is proven on. The range is then CHECKED against the host's own
-  // position whenever the model can be trusted to judge it: a projection that came back
-  // shortened or widened must be refused, not applied.
+  // Last resort: the DOM projection the previous generation used.
+  //
+  // It is ALSO the degradation path, deliberately. 0.12.0 refused a deletion when the model
+  // disagreed with the document, and the first live run showed what that costs: `x` and `dw`
+  // stopped working while `A` (which writes no text) still did. 0.11.12 did this projection for
+  // every edit and the reporter verified `dw`/`x`/`dd`/`p` working on it, so "model disagrees"
+  // means "be 0.11.12 for this commit", never "refuse". The range is checked against the host's
+  // own position whenever the model CAN be trusted to judge it.
   const host = hostEditorOf(node);
   if (!host) return false;
   if (from !== to || body) {
@@ -524,15 +550,24 @@ export function larkModelMap(node) {
   try { content = host && host.getContentState ? host.getContentState() : null; } catch { content = null; }
   const zoneIds = zoneIdsOf(content);
   const zone = zoneOf(node);
-  // The container check is reported, not enforced: if the zone we address is not the one this
-  // field is rendered from, every edit refuses and the reason has to be visible in one line.
+  const domText = (() => { try { return dom.getFlatText(node); } catch { return null; } })();
+  // Every zone that could be this field, with its rank and whether its text IS the field's
+  // text. This is what the next live run needs: the first two named the wrong zone without
+  // ever printing the list.
+  let cands = [];
+  try {
+    cands = zoneCandidates(content, host, node).slice(0, 6).map((c) => {
+      let st = null; try { st = content.getZoneState(c.id); } catch { st = null; }
+      const raw = st ? modelTextOf({ state: st }) : null;
+      const agree = raw !== null && domText !== null ? sameText(raw, domText) : null;
+      return String(c.id).slice(0, 6) + "@" + (RANK_NAME[c.rank] || c.rank) + "@" + (agree === null ? "?" : agree ? "yes" : "no");
+    });
+  } catch { cands = ["-"]; }
   let containerOk = null;
   try {
     const root = zone && zone.state && zone.state.getContainer ? zone.state.getContainer() : null;
     if (root) containerOk = root === node || root.contains(node) || node.contains(root);
   } catch { containerOk = "-"; }
-
-  const domText = (() => { try { return dom.getFlatText(node); } catch { return null; } })();
   let lines = [];
   let raw = null;
   if (zone) {
@@ -565,6 +600,7 @@ export function larkModelMap(node) {
   return {
     zoneCount: zoneIds.length,
     zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),
+    cands,
     zoneId: zone ? String(zone.zoneId).slice(0, 8) : null,
     zoneFrom: zone ? zone.from : null,
     containerOk,

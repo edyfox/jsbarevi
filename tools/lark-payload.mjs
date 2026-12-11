@@ -114,6 +114,20 @@ function gate(cfg) {
       globalThis.__larkVimProbed = true;
       setTimeout(function () { try { probeEdits() } catch (e) {} }, 500);
     }
+    // ONCE PER PAGE, READ-ONLY: report the ruler the driver is using. The battery cannot run on
+    // a composer that holds a draft, and the first two live runs therefore produced NO evidence
+    // at all ("F10 does nothing" from the reporter's side, correctly). This reports the zone
+    // list, the chosen zone, both texts and the offsets on the first focus, without touching a
+    // character, so the diagnosis never depends on an empty composer or on a key press.
+    if (host && CFG.driverEdits === true && !globalThis.__larkVimMapped) {
+      globalThis.__larkVimMapped = true;
+      setTimeout(function () {
+        try {
+          var map = globalThis.jsbareviHostModel ? globalThis.jsbareviHostModel(el) : null;
+          report("lark-model-map", JSON.stringify(map).slice(0, 1200));
+        } catch (e) { report("lark-model-map", "threw: " + String(e && e.message || e)); }
+      }, 400);
+    }
     return !!host;
   };
   report("lark-gated", ${JSON.stringify(cfg.gateSelector)});`;
