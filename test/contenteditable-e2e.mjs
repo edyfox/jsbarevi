@@ -614,19 +614,23 @@ const LARK_MODEL_HOST = `<!doctype html>
   const { attach, larkDriver, larkModelMap } = await import("/src/entry.js");
   const q = new URLSearchParams(location.search);
   const eolLast = !q.has("noEol");
+  // A MARKED line: the model carries the marker character, the DOM renders a glyph. That is the
+  // shape that refused every edit for one evening (marker: true, model 23 chars vs field 21).
+  const markerOn = q.has("marker");
+  const isMarker = (i) => markerOn && i === 0;
   const zoneId = "zone-a";
   window.driverLog = [];
 
   // ---- the host's document: lines, each carrying its own terminator ----------
   let lines = ["alpha beta gamma", "delta"];
   const term = (i) => i < lines.length - 1 || eolLast;
-  const lineLen = (i) => lines[i].length + (term(i) ? 1 : 0);
-  const modelText = () => lines.map((t, i) => t + (term(i) ? "\\n" : "")).join("");
+  const lineLen = (i) => lines[i].length + (term(i) ? 1 : 0) + (isMarker(i) ? 1 : 0);
+  const modelText = () => lines.map((t, i) => (isMarker(i) ? "*" : "") + t + (term(i) ? "\\n" : "")).join("");
   const starts = () => { const out = []; let acc = 0; for (let i = 0; i < lines.length; i++) { out.push(acc); acc += lineLen(i); } return out; };
   const lineObj = (i) => ({
-    getModelText: () => lines[i] + (term(i) ? "\\n" : ""),
+    getModelText: () => (isMarker(i) ? "*" : "") + lines[i] + (term(i) ? "\\n" : ""),
     length: () => lineLen(i),
-    hasLineMarker: () => false,
+    hasLineMarker: () => isMarker(i),
   });
 
   // offsetToPoint / pointToOffset, as shipped: a flat position that lands on a line's end
@@ -655,7 +659,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     let offset = p.offset;
     if (line > last) { line = last; offset = lineObj(last).getModelText().length - 1; }
     offset = Math.min(lineObj(line).getModelText().length - 1, offset);
-    if (offset <= 0) offset = 0;
+    offset = Math.max(0, offset);
+    if (offset <= 0) offset = isMarker(line) ? 1 : 0;   // "column 0" is offset 1 on a marker line
     return { zoneId, line, offset };
   };
 
@@ -733,7 +738,8 @@ const LARK_MODEL_HOST = `<!doctype html>
       const block = el.children[sel.start.line];
       const node = block && block.firstChild && block.firstChild.nodeType === 3 ? block.firstChild : null;
       const r = document.createRange();
-      if (node) r.setStart(node, Math.min(sel.start.offset, node.data.length)); else r.setStart(block || el, 0);
+      const markerOff = isMarker(sel.start.line) ? 1 : 0;
+      if (node) r.setStart(node, Math.min(Math.max(0, sel.start.offset - markerOff), node.data.length)); else r.setStart(block || el, 0);
       r.collapse(true);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
     } catch (e) { /* best effort, the model is the truth */ }
@@ -745,6 +751,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     lines = next.split("\\n");
     if (next.endsWith("\\n")) lines.pop();
     if (!lines.length) lines = [""];
+    // The marker is not content: the model carries it, the document does not.
+    if (isMarker(0) && lines[0].startsWith("*")) lines[0] = lines[0].slice(1);
     const p = fixPoint(offsetToPoint(Math.min(start + String(insert || "").length, modelText().length)));
     sel = { start: p, end: p };
     paint();
@@ -1823,6 +1831,32 @@ async function main() {
       check("...which does not use the host's changeset",
         await evaluate(iPage, `window.driverLog.includes("insertData")`), false);
       try { iPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // THE MARKER LINE: the model carries one character per marked line that the document does
+      // not have (`marker: true`, model 23 chars vs field 21 — 2026-12-11 23:02). Without the
+      // marker table this reads as a stale model and every edit degrades; with it, the offsets
+      // are shifted by one on those lines and the edit is exact.
+      const kPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?marker`);
+      await waitFor(kPage, "!!window.ready", 10000);
+      await evaluate(kPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("a marked line does not become part of the document",
+        await evaluate(kPage, "window.readDriver()"), "alpha beta gamma\ndelta");
+      check("...and the rulers still agree, through the marker table",
+        await evaluate(kPage, "window.map().agree"), true);
+      check("...which reports the marker it accounted for",
+        await evaluate(kPage, "window.map().markers"), 1);
+      check("...while the model text really does carry the extra character",
+        await evaluate(kPage, `window.map().raw.includes("*")`), true);
+      await evaluate(kPage, `window.setLines(["aaa","bbb","ccc"])`);
+      check("a cross-line delete on a marked document is still exact",
+        await evaluate(kPage, `window.driver.deleteRange(window.editor, 4, 8)`), true);
+      check("...and removes exactly those characters",
+        await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
+      check("...through the host's own changeset",
+        await evaluate(kPage, `window.driverLog.includes("insertData")`), true);
+      try { kPage.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last

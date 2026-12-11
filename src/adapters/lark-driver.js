@@ -199,6 +199,14 @@ function zoneCandidates(content, host, node) {
 
 const RANK_NAME = ["container", "near-container", "selection", "cached"];
 
+/** Does this zone's text describe the field, allowing for line markers? */
+function agreesWith(zone, raw, domText) {
+  if (raw === null || domText === null) return false;
+  if (sameText(raw, domText)) return true;
+  const table = markerTable(zone, raw);
+  return table.markers > 0 && sameText(table.visible, domText);
+}
+
 /**
  * The zone being edited, resolved in the host's own terms.
  *
@@ -227,8 +235,9 @@ function zoneOf(node) {
     const entry = { host, content, state, zoneId: cand.id, from: RANK_NAME[cand.rank] || "rank" + cand.rank };
     if (!best) best = entry;
     if (domText === null) break;
-    const raw = modelTextOf(entry);
-    if (raw !== null && sameText(raw, domText)) {
+    // Agreement is tested with the SAME ruler the edit path uses, markers included - otherwise a
+    // marked composer never looks like it agrees and a stale zone outranks it.
+    if (agreesWith(entry, modelTextOf(entry), domText)) {
       ZONES.set(node, cand.id);
       return { ...entry, from: entry.from + "+agree" };
     }
@@ -254,23 +263,81 @@ function modelTextOf(zone) {
 }
 
 /**
+ * LINE MARKERS: the character that made every edit refuse for one evening.
+ *
+ * The first live map (2026-12-11 23:02) printed the whole disagreement in one line:
+ *
+ *   model "*This is a test test. \n"  (23 chars)   marker: true
+ *   field "This is a test test. "     (21 chars)
+ *
+ * `zone.getModelText()` keeps each line's MARKER character; the DOM renders that marker as a
+ * glyph and has no character for it. The host's own code says so: `line.getText()` is
+ * `modelText.slice(1)` when `hasLineMarker()`, and `fixRangePoint` turns offset 0 into 1 on such
+ * a line. So the model is one character longer per marked line, and every offset after it is
+ * shifted by one.
+ *
+ * The table below is that mapping, and nothing else: visible text = model text minus each line's
+ * marker; a visible offset becomes `hStart + within + (marker ? 1 : 0)`. Built only when the two
+ * rulers disagree, so an ordinary composer (no markers) never pays for it.
+ */
+function markerTable(zone, raw) {
+  const rows = [];
+  let visible = 0;
+  let host = 0;
+  let markers = 0;
+  let count = 0;
+  try { count = zone.state.length(); } catch { count = 0; }
+  for (let i = 0; i < count; i++) {
+    let line = null;
+    try { line = zone.state.getLine(i); } catch { line = null; }
+    const text = line && typeof line.getModelText === "function" ? String(line.getModelText()) : "";
+    let marker = false;
+    try { marker = !!(line && typeof line.hasLineMarker === "function" && line.hasLineMarker()); } catch { marker = false; }
+    const hostLen = text.length;
+    const visLen = Math.max(0, hostLen - (marker ? 1 : 0));
+    rows.push({ vStart: visible, hStart: host, visLen, hostLen, marker });
+    if (marker) markers++;
+    visible += visLen;
+    host += hostLen;
+  }
+  const table = { rows, visibleLen: visible, hostLen: host, markers };
+  // The text the user can see, per the host's own convention.
+  table.visible = rows.map((r) => String(raw).slice(r.hStart + (r.marker ? 1 : 0), r.hStart + r.hostLen)).join("");
+  return table;
+}
+
+/** A visible offset (the adapter's space) as a model offset (the host's space). */
+function hostOffsetOf(table, offset) {
+  const rows = table.rows;
+  if (!rows.length) return offset;
+  let row = rows[0];
+  for (const r of rows) { if (r.vStart <= offset) row = r; else break; }
+  const within = Math.min(Math.max(0, offset - row.vStart), row.visLen);
+  return row.hStart + within + (row.marker ? 1 : 0);
+}
+
+/**
  * The document as the buffer should see it, plus which ruler it came from.
  *
  * The model is preferred because it is the host's truth. BUT it can hold STALE text that
  * disagrees with the document - measured 2026-12-11, the first model edit after opening a chat
  * repainted the previous draft over the new lines. So the two rulers must agree on the visible
  * text before the model is trusted; when they disagree the DOM is used, which is the text the
- * user can see.
+ * user can see. A marked line is not a disagreement: it is a documented one-character offset.
  */
 function readBoth(node) {
   const domText = trimTrailingEmpties(dom.getFlatText(node));
-  if (!modelOn()) return { text: domText, zone: null, model: false };
+  if (!modelOn()) return { text: domText, zone: null, model: false, table: null };
   const zone = zoneOf(node);
-  if (!zone) return { text: domText, zone: null, model: false };
+  if (!zone) return { text: domText, zone: null, model: false, table: null };
   const raw = modelTextOf(zone);
-  if (raw === null) return { text: domText, zone: null, model: false };
-  if (!sameText(raw, domText)) return { text: domText, zone, model: false, stale: true };
-  return { text: trimTrailingEmpties(raw), zone, model: true };
+  if (raw === null) return { text: domText, zone: null, model: false, table: null };
+  if (sameText(raw, domText)) return { text: trimTrailingEmpties(raw), zone, model: true, table: null };
+  const table = markerTable(zone, raw);
+  if (table.markers > 0 && sameText(table.visible, domText)) {
+    return { text: trimTrailingEmpties(table.visible), zone, model: true, table };
+  }
+  return { text: domText, zone, model: false, stale: true, table };
 }
 
 /**
@@ -328,35 +395,36 @@ function insertThrough(zone, body) {
  */
 function applyRange(node, from, to, text) {
   const body = text === undefined || text === null ? "" : String(text);
-  const len = Math.max(0, to - from);
-  const zone = zoneOf(node);
+  const ruler = readBoth(node);
+  const zone = ruler.zone;
   const domText = dom.getFlatText(node);
-  const raw = zone ? modelTextOf(zone) : null;
-
-  // The two rulers, compared once. `raw === null` means the zone answered with something that
-  // is not text, which is just as unusable as a stale one.
-  const stale = !!zone && (raw === null || !sameText(raw, domText));
+  const stale = !!zone && !ruler.model;
   if (stale) {
     reportRange({
-      why: "stale-model", from, len,
+      why: "stale-model", from, to, len: Math.max(0, to - from),
       zone: zone ? String(zone.zoneId).slice(0, 8) : null,
       zoneFrom: zone ? zone.from : null,
-      model: String(raw).slice(0, 60), dom: String(domText).slice(0, 60),
+      model: String(ruler.text).slice(0, 60), dom: String(domText).slice(0, 60),
     });
   }
 
-  if (zone && !stale) {
-    if (setRange(zone, from, len) && insertThrough(zone, body)) return true;
+  if (zone && ruler.model) {
+    // Visible offsets in, MODEL offsets out: on a marked line the model carries one extra
+    // character, and the host applies the change in its own space.
+    const table = ruler.table;
+    const hFrom = table ? hostOffsetOf(table, from) : from;
+    const hTo = table ? hostOffsetOf(table, to) : to;
+    if (setRange(zone, hFrom, hTo - hFrom) && insertThrough(zone, body)) return true;
 
     // The clamp: `fixRangePoint` caps a line offset at `getModelText().length - 1`, so a range
     // that ends on the document's last character loses its last character. The host's own text
     // keeps a terminator on the final line, so extending the end to the untrimmed length is the
     // same *text* position expressed where the clamp allows it.
-    const visibleLen = trimTrailingEmpties(stripZeroWidth(raw)).length;
-    if (to >= visibleLen && raw.length > visibleLen) {
-      if (setRange(zone, from, raw.length - from) && insertThrough(zone, body)) return true;
+    const rawLen = table ? table.hostLen : String(modelTextOf(zone) || "").length;
+    if (to >= ruler.text.length && rawLen > hTo) {
+      if (setRange(zone, hFrom, rawLen - hFrom) && insertThrough(zone, body)) return true;
     }
-    reportRange({ why: "no-exact-range", from, len, visibleLen, rawLen: raw.length });
+    reportRange({ why: "no-exact-range", from, to, len: Math.max(0, to - from), hFrom, hTo, rawLen, markers: table ? table.markers : 0 });
   }
 
   // Last resort: the DOM projection the previous generation used.
@@ -373,15 +441,18 @@ function applyRange(node, from, to, text) {
     dom.projectRange(node, from, to);
     syncSelection();
   }
-  if (zone && !stale) {
+  if (zone && ruler.model) {
+    const table = ruler.table;
+    const hFrom = table ? hostOffsetOf(table, from) : from;
+    const hTo = table ? hostOffsetOf(table, to) : to;
     const sel = selectionOf(zone.host);
     let now = null;
     try {
       const range = sel && sel.getSelection && sel.getSelection();
       now = range && typeof range.toPosition === "function" ? range.toPosition() : null;
     } catch { now = null; }
-    if (!now || now.start !== from || now.len !== len) {
-      reportRange({ why: "projection-mismatch", from, len, got: now && { start: now.start, len: now.len } });
+    if (!now || now.start !== hFrom || now.len !== hTo - hFrom) {
+      reportRange({ why: "projection-mismatch", from, to, want: { start: hFrom, len: hTo - hFrom }, got: now && { start: now.start, len: now.len } });
       return false;
     }
   }
@@ -550,6 +621,7 @@ export function larkModelMap(node) {
   try { content = host && host.getContentState ? host.getContentState() : null; } catch { content = null; }
   const zoneIds = zoneIdsOf(content);
   const zone = zoneOf(node);
+  const ruler = readBoth(node);
   const domText = (() => { try { return dom.getFlatText(node); } catch { return null; } })();
   // Every zone that could be this field, with its rank and whether its text IS the field's
   // text. This is what the next live run needs: the first two named the wrong zone without
@@ -608,7 +680,9 @@ export function larkModelMap(node) {
     raw: raw === null ? null : JSON.stringify(raw).slice(0, 80),
     domLen: domText === null ? null : domText.length,
     dom: domText === null ? null : JSON.stringify(domText).slice(0, 80),
-    agree: raw !== null && domText !== null ? sameText(raw, domText) : null,
+    agree: ruler.model,
+    markers: ruler.table ? ruler.table.markers : 0,
+    modelVisible: JSON.stringify(ruler.text).slice(0, 80),
     lines,
     sel,
   };

@@ -1468,3 +1468,38 @@ Test witness: `/larkmodel` now seeds a stale zone rendering into the same compos
 in the content state — the exact shape that refused every edit at 22:53 — and asserts the
 agreeing zone is the one chosen, plus that a disagreement degrades and says `stale-model` with
 both texts. 178 pass / 0 fail.
+
+**0.12.3: the line-marker character, and why `dw` crawled (same night, third run).**
+
+The first auto-reported map (23:02) printed the whole night in one line:
+
+```
+model "*This is a test test. \n"   (23 chars)   marker: true
+field  "This is a test test. "      (21 chars)
+```
+
+`zone.getModelText()` keeps each line's MARKER character; the DOM renders that marker as a glyph
+and has no character for it. The host's own code says exactly this — `line.getText()` is
+`modelText.slice(1)` when `hasLineMarker()`, and `fixRangePoint` turns offset 0 into 1 on such a
+line. So on a marked line the model is one character longer and every offset after it is shifted
+by one, which made `agree` false forever and put every edit on the degradation path.
+
+That is also the answer to "why does `dw` delete one character at a time": the adapter's
+`_drain` (one edit per tick, `contenteditable.js` line 1102/1326) is what it does when a host
+reverts a range edit. `dw` was not slow, it was DEGRADED — the model range never agreed, the DOM
+projection got reverted, and the slow path finished the errand character by character.
+
+Fix: a `markerTable` built only when the two rulers disagree. Visible text = model text minus
+each line's marker; a visible offset becomes `hStart + within + (marker ? 1 : 0)`. `read` returns
+the visible text, `applyRange` translates both ends into the host's space, and the agreement test
+used for zone ranking is the SAME one the edit path uses (markers included) — otherwise a marked
+composer never looks like it agrees and a stale zone outranks it, which the new fixture caught
+before the release.
+
+Evidence worth keeping: an ordinary composer never pays for the table (the first `sameText`
+succeeds); the cost appears only on marked lines. `place`/`project` stay DOM and therefore stay
+in visible offsets, so the caret path is unaffected by markers by construction.
+
+Tests: 185 pass / 0 fail, including `/larkmodel?marker` — a marked line where the read carries no
+marker, the map reports `markers: 1` and `agree: true`, and a cross-line delete on a marked
+document is exact through the host's own changeset.

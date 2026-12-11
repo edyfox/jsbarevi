@@ -1,6 +1,6 @@
 {
   "name": "jsbarevi",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "description": "A deliberately barebones vi for browser text fields",
   "type": "module",
   "license": "MIT",
