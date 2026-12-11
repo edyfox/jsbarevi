@@ -1214,10 +1214,10 @@ async function main() {
         window.dispatchEvent(new Event("blur"));
         el.focus();
       })()`);
-      await sleep(250);
-      check("a TAB leave comes back in INSERT", await evaluate(tPage, "window.handle.engine.mode"), "INSERT");
+      check("a TAB leave comes back in INSERT",
+        await waitFor(tPage, `window.handle.engine.mode === "INSERT"`, 2000), true);
       check("...with the caret where it was left",
-        await evaluate(tPage, "window.handle.engine.cursor"), caretBefore);
+        await waitFor(tPage, `window.handle.engine.cursor === ${caretBefore}`, 2000), true);
       await typeKeys(tPage, "X");
       await sleep(150);
       check("...so the next keystroke lands where the user was",
@@ -1240,11 +1240,10 @@ async function main() {
       })()`);
       await sleep(200);
       await evaluate(tPage, `document.getElementById("editor").focus()`);
-      await sleep(250);
       check("a title-bar leave comes back in INSERT",
-        await evaluate(tPage, "window.handle.engine.mode"), "INSERT");
+        await waitFor(tPage, `window.handle.engine.mode === "INSERT"`, 2000), true);
       check("...and the caret has not moved",
-        await evaluate(tPage, "window.handle.engine.cursor"), caretAtBar);
+        await waitFor(tPage, `window.handle.engine.cursor === ${caretAtBar}`, 2000), true);
       await typeKeys(tPage, "Y");
       await sleep(150);
       check("...so typing continues where the user was",
