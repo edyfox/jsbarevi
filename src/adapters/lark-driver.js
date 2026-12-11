@@ -137,14 +137,60 @@ function selectionOf(host) {
 }
 
 /**
+ * Every zone id the content state is holding, if it can be enumerated.
+ *
+ * `getZoneState(t)` is `this.content.get(t)`, so `content` is the zone map itself. A Map exposes
+ * keys(); an object/collection exposes Object.keys(). Both are best-effort: a build that hides it
+ * simply falls back to the selection, which is what 0.12.0 first shipped and what the first live
+ * run showed can be the WRONG zone (every edit refused).
+ */
+function zoneIdsOf(content) {
+  try {
+    const map = content && content.content;
+    if (!map) return [];
+    if (typeof map.keys === "function") return [...map.keys()];
+    return Object.keys(map);
+  } catch { return []; }
+}
+
+/**
+ * Which zone this FIELD is rendered from.
+ *
+ * The container decides, not the selection. A composer can hold more than one zone (the body,
+ * and a quoted/reply zone), and the selection may be sitting in one that is not the element we
+ * were attached to — in which case `getModelText()` describes a different document and every
+ * edit refuses. So: the zone whose root contains this node wins; the selection's zone and the
+ * remembered one are fallbacks, and the caller reports which one answered.
+ */
+function zoneIdFor(content, host, node) {
+  const owns = (id) => {
+    let state = null;
+    try { state = content.getZoneState(id); } catch { return false; }
+    if (!state || typeof state.getContainer !== "function") return false;
+    let root = null;
+    try { root = state.getContainer(); } catch { return false; }
+    if (!root) return false;
+    return root === node || root.contains(node) || node.contains(root);
+  };
+  for (const id of zoneIdsOf(content)) {
+    if (owns(id)) return { zoneId: id, from: "container" };
+  }
+  const sel = selectionOf(host);
+  if (sel && typeof sel.getSelection === "function") {
+    try {
+      const start = sel.getSelection() && sel.getSelection().start;
+      if (start && start.zoneId) return { zoneId: start.zoneId, from: "selection" };
+    } catch { /* unreadable selection is not a selection */ }
+  }
+  const cached = ZONES.get(node);
+  return cached ? { zoneId: cached, from: "cached" } : null;
+}
+
+/**
  * The zone being edited, resolved in the host's own terms.
  *
- * The zone id comes from the host's own selection (that is the field the user is in), which is
- * also the thing `insertData` will use. Once seen it is remembered per field, so a read that
- * happens before the host has published a selection still finds the right zone.
- *
- * Returns `{host, state, zoneId}` or null. Null means "this build does not expose the model" -
- * every caller then keeps the old DOM behaviour instead of guessing.
+ * Returns `{host, content, state, zoneId, from}` or null. Null means "this build does not
+ * expose the model" - every caller then keeps the old DOM behaviour instead of guessing.
  */
 function zoneOf(node) {
   const host = hostEditorOf(node);
@@ -153,24 +199,15 @@ function zoneOf(node) {
   try { content = host.getContentState(); } catch { return null; }
   if (!content || typeof content.getZoneState !== "function") return null;
 
-  let zoneId = null;
-  const sel = selectionOf(host);
-  if (sel && typeof sel.getSelection === "function") {
-    try {
-      const range = sel.getSelection();
-      const start = range && range.start;
-      if (start && start.zoneId) zoneId = start.zoneId;
-    } catch { /* a selection that cannot be read is not a selection */ }
-  }
-  if (!zoneId) zoneId = ZONES.get(node) || null;
-  if (!zoneId) return null;
+  const found = zoneIdFor(content, host, node);
+  if (!found) return null;
 
   let state = null;
-  try { state = content.getZoneState(zoneId); } catch { return null; }
+  try { state = content.getZoneState(found.zoneId); } catch { return null; }
   if (!state || typeof state.getModelText !== "function" || typeof state.length !== "function") return null;
   if (typeof state.offsetToPoint !== "function") return null;
-  ZONES.set(node, zoneId);
-  return { host, content, state, zoneId };
+  ZONES.set(node, found.zoneId);
+  return { host, content, state, zoneId: found.zoneId, from: found.from };
 }
 
 /**
@@ -235,6 +272,17 @@ function setRange(zone, from, len) {
   return !!now && now.start === from && now.len === len;
 }
 
+/** Apply one changeset, reporting a throw instead of swallowing it. */
+function insertThrough(zone, body) {
+  try {
+    zone.host.insertData(body);
+    return true;
+  } catch (err) {
+    reportRange({ why: "insert-threw", message: String((err && err.message) || err).slice(0, 160) });
+    return false;
+  }
+}
+
 /**
  * One ranged change, through the host's own pipeline.
  *
@@ -245,23 +293,31 @@ function setRange(zone, from, len) {
  * shape that already worked. Every one of the three ends in the host's own `insertData`, so the
  * change is always ONE changeset in the host's model. The adapter's verify-after-write then
  * judges the result; this function never papers over one.
+ *
+ * Every refusal reports WHY (`lark-range`). The first live run of 0.12.0 refused every edit and
+ * said nothing, which cost a round trip: a monitor that only fires on one of four exits is not
+ * a monitor.
  */
 function applyRange(node, from, to, text) {
-  const zone = zoneOf(node);
   const body = text === undefined || text === null ? "" : String(text);
   const len = Math.max(0, to - from);
+  const zone = zoneOf(node);
+  const domText = dom.getFlatText(node);
+  const raw = zone ? modelTextOf(zone) : null;
 
-  if (zone) {
-    // A STALE MODEL MUST NOT TAKE THE EDIT. Measured 2026-12-11: the first model edit after
-    // opening a chat can apply to the previous draft and repaint it over what the user typed.
-    // The DOM is the text the user can see, so when the two rulers disagree this refuses and
-    // the adapter reports it — instead of writing into a document nobody is looking at.
-    const raw = modelTextOf(zone);
-    if (raw === null || !sameText(raw, dom.getFlatText(node))) return false;
+  // The two rulers, compared once. `raw === null` means the zone answered with something that
+  // is not text, which is just as unusable as a stale one.
+  const stale = !!zone && (raw === null || !sameText(raw, domText));
+  if (stale) {
+    reportRange({
+      why: "stale-model", from, len,
+      model: String(raw).slice(0, 60), dom: String(domText).slice(0, 60),
+      same: false,
+    });
+  }
 
-    if (setRange(zone, from, len)) {
-      try { zone.host.insertData(body); return true; } catch { return false; }
-    }
+  if (zone && !stale) {
+    if (setRange(zone, from, len) && insertThrough(zone, body)) return true;
 
     // The clamp: `fixRangePoint` caps a line offset at `getModelText().length - 1`, so a range
     // that ends on the document's last character loses its last character. The host's own text
@@ -269,16 +325,21 @@ function applyRange(node, from, to, text) {
     // same *text* position expressed where the clamp allows it.
     const visibleLen = trimTrailingEmpties(stripZeroWidth(raw)).length;
     if (to >= visibleLen && raw.length > visibleLen) {
-      if (setRange(zone, from, raw.length - from)) {
-        try { zone.host.insertData(body); return true; } catch { return false; }
-      }
+      if (setRange(zone, from, raw.length - from) && insertThrough(zone, body)) return true;
     }
+    reportRange({ why: "no-exact-range", from, len, visibleLen, rawLen: raw.length });
+  } else if (zone && stale && len > 0) {
+    // A deletion through the DOM, on a host whose model disagrees with the document, is exactly
+    // the fight this seam exists to end (per-tick deletes re-inserted by the host, 2026-11-24).
+    // An INSERT through the DOM is what this host did before 0.12.0 and is safe, so a stale
+    // model degrades to "inserts work, deletes refuse" rather than to a dead composer.
+    return false;
   }
 
   // Last resort: the DOM projection the previous generation used. It is still the right answer
   // for a host that exposes `insertData` but no model to address, and it is exact for the
   // single-line ranges it is proven on. The range is then CHECKED against the host's own
-  // position whenever there is a model to check it against: a projection that came back
+  // position whenever the model can be trusted to judge it: a projection that came back
   // shortened or widened must be refused, not applied.
   const host = hostEditorOf(node);
   if (!host) return false;
@@ -286,7 +347,7 @@ function applyRange(node, from, to, text) {
     dom.projectRange(node, from, to);
     syncSelection();
   }
-  if (zone) {
+  if (zone && !stale) {
     const sel = selectionOf(zone.host);
     let now = null;
     try {
@@ -301,7 +362,10 @@ function applyRange(node, from, to, text) {
   try {
     host.insertData(body);
     return true;
-  } catch { return false; }
+  } catch (err) {
+    reportRange({ why: "dom-insert-threw", message: String((err && err.message) || err).slice(0, 160) });
+    return false;
+  }
 }
 
 /**
@@ -455,33 +519,61 @@ function reportRange(detail) {
 
 /** Read-only view of the coordinate system, for the payload's probe. */
 export function larkModelMap(node) {
+  const host = hostEditorOf(node);
+  let content = null;
+  try { content = host && host.getContentState ? host.getContentState() : null; } catch { content = null; }
+  const zoneIds = zoneIdsOf(content);
   const zone = zoneOf(node);
-  if (!zone) return null;
-  const raw = modelTextOf(zone);
-  const lines = [];
+  // The container check is reported, not enforced: if the zone we address is not the one this
+  // field is rendered from, every edit refuses and the reason has to be visible in one line.
+  let containerOk = null;
   try {
-    const count = zone.state.length();
-    for (let i = 0; i < count && i < 40; i++) {
-      const line = zone.state.getLine(i);
-      const text = line && typeof line.getModelText === "function" ? line.getModelText() : null;
-      lines.push({
-        i,
-        text: text === null ? null : JSON.stringify(text).slice(0, 40),
-        len: line && typeof line.length === "function" ? line.length() : null,
-        marker: line && typeof line.hasLineMarker === "function" ? line.hasLineMarker() : null,
-        start: typeof zone.state.pointToOffset === "function" && text !== null
-          ? zone.state.pointToOffset({ line: i, offset: 0 }) : null,
-        end: typeof zone.state.pointToOffset === "function" && text !== null
-          ? zone.state.pointToOffset({ line: i, offset: Math.max(0, String(text).length - 1) }) : null,
-      });
-    }
-  } catch { /* a partial map is still a map */ }
+    const root = zone && zone.state && zone.state.getContainer ? zone.state.getContainer() : null;
+    if (root) containerOk = root === node || root.contains(node) || node.contains(root);
+  } catch { containerOk = "-"; }
+
+  const domText = (() => { try { return dom.getFlatText(node); } catch { return null; } })();
+  let lines = [];
+  let raw = null;
+  if (zone) {
+    raw = modelTextOf(zone);
+    try {
+      const count = zone.state.length();
+      for (let i = 0; i < count && i < 40; i++) {
+        const line = zone.state.getLine(i);
+        const text = line && typeof line.getModelText === "function" ? line.getModelText() : null;
+        lines.push({
+          i,
+          text: text === null ? null : JSON.stringify(text).slice(0, 40),
+          len: line && typeof line.length === "function" ? line.length() : null,
+          marker: line && typeof line.hasLineMarker === "function" ? line.hasLineMarker() : null,
+          start: typeof zone.state.pointToOffset === "function" && text !== null
+            ? zone.state.pointToOffset({ line: i, offset: 0 }) : null,
+          end: typeof zone.state.pointToOffset === "function" && text !== null
+            ? zone.state.pointToOffset({ line: i, offset: Math.max(0, String(text).length - 1) }) : null,
+        });
+      }
+    } catch { /* a partial map is still a map */ }
+  }
   let sel = null;
   try {
-    const s = selectionOf(zone.host);
+    const s = selectionOf(host);
     const r = s && s.getSelection && s.getSelection();
     const p = r && r.toPosition && r.toPosition();
-    if (p) sel = { start: p.start, len: p.len };
+    if (p) sel = { start: p.start, len: p.len, zone: String(p.zoneId || "").slice(0, 8) };
   } catch { /* ignore */ }
-  return { zoneId: String(zone.zoneId).slice(0, 8), rawLen: raw === null ? null : raw.length, raw: raw === null ? null : JSON.stringify(raw).slice(0, 80), lines, sel };
+  return {
+    zoneCount: zoneIds.length,
+    zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),
+    zoneId: zone ? String(zone.zoneId).slice(0, 8) : null,
+    zoneFrom: zone ? zone.from : null,
+    containerOk,
+    rawLen: raw === null ? null : raw.length,
+    raw: raw === null ? null : JSON.stringify(raw).slice(0, 80),
+    domLen: domText === null ? null : domText.length,
+    dom: domText === null ? null : JSON.stringify(domText).slice(0, 80),
+    agree: raw !== null && domText !== null ? sameText(raw, domText) : null,
+    lines,
+    sel,
+  };
 }

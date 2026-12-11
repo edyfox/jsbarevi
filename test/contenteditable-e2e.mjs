@@ -659,7 +659,20 @@ const LARK_MODEL_HOST = `<!doctype html>
     return { zoneId, line, offset };
   };
 
-  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint };
+  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint, getContainer: () => el };
+
+  // A SECOND zone, rendered somewhere else (a quoted/reply area, in the real composer). The
+  // selection can be sitting in it while the user types in this field — which is how every edit
+  // refused on the first live run. The driver must pick the zone this FIELD is rendered from.
+  const otherEl = document.createElement("div");
+  const zoneB = {
+    getModelText: () => "zzz\\n",
+    length: () => 1,
+    getLine: () => ({ getModelText: () => "zzz\\n", length: () => 4, hasLineMarker: () => false }),
+    pointToOffset: (p) => p.offset,
+    offsetToPoint: (n) => ({ zoneId: "zone-b", line: 0, offset: n }),
+    getContainer: () => otherEl,
+  };
 
   // ---- the selection: the host's own, not the DOM's ------------------------
   let sel = { start: { zoneId, line: 0, offset: 0 }, end: { zoneId, line: 0, offset: 0 } };
@@ -725,7 +738,10 @@ const LARK_MODEL_HOST = `<!doctype html>
     paint();
   };
 
-  const contentState = { getZoneState: (id) => (id === zoneId ? zone : null) };
+  const contentState = {
+    content: new Map([[zoneId, zone], ["zone-b", zoneB]]),
+    getZoneState: (id) => (id === zoneId ? zone : (id === "zone-b" ? zoneB : null)),
+  };
   const host = {
     editor: { selection },
     insertData(text) {
@@ -783,6 +799,10 @@ const LARK_MODEL_HOST = `<!doctype html>
   // The stale-model witness: the model moves, the DOM does not. Measured on the real composer
   // after opening a chat, where the model can still hold the previous draft.
   window.makeStale = () => { lines = ["stale draft"]; };
+  // Put the HOST's selection in the other zone, as a composer with a quoted/reply area can.
+  window.selectOtherZone = () => {
+    sel = { start: { zoneId: "zone-b", line: 0, offset: 0 }, end: { zoneId: "zone-b", line: 0, offset: 0 } };
+  };
   window.ready = true;
 </script>`;
 
@@ -1714,6 +1734,19 @@ async function main() {
       check("the model map exposes lines with their own offsets",
         await evaluate(mPage, `window.map().lines.map(l => [l.len, l.start, l.end])`),
         [[17, 0, 16], [6, 17, 22]]);
+      check("the zone comes from the field's own container",
+        await evaluate(mPage, "window.map().zoneFrom"), "container");
+      check("...and the two rulers agree on the document",
+        await evaluate(mPage, "window.map().agree"), true);
+
+      // THE FIRST LIVE FAILURE, pinned: a composer can hold more than one zone, and the host's
+      // selection can be sitting in one that is not this field. Resolving the zone from the
+      // selection then measures a different document, every edit refuses, and nothing says why.
+      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"]); window.selectOtherZone()`);
+      check("a selection in ANOTHER zone does not change which document we edit",
+        await evaluate(mPage, `window.driver.deleteRange(window.editor, 4, 8)`), true);
+      check("...and the field's own document is the one that changed",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nccc");
 
       // A cross-line delete whose END sits on a line start. Measured 2026-12-11 in the live
       // host: the DOM projection turned `{start 4, len 4}` into `{start 4, len 5}` and the
