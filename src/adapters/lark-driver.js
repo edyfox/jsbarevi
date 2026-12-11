@@ -273,40 +273,29 @@ export const larkDriver = {
     setTimeout(() => {
       try {
         if (snapshot() !== after) return;            // the user changed something: hands off
-        // Express the caret in the HOST's own language instead of translating through the DOM.
+        // Back to the delta the host actually reports (0.11.4 behaviour): the host-position
+        // experiment below was reverted because it changed the CONTENT for `o`, and content
+        // beats caret every time.
         //
-        // The host numbers positions as {zoneId, line, offset} - measured: the end of line 3 of
-        // a three-line document is {line:2, offset:3}. A paragraph break always leaves the caret
-        // at a LINE START, so the target is (line: how many newlines precede this offset,
-        // offset: 0). That is not a correction for a measured error: it is the coordinate the
-        // host actually stores, which is why the DOM round-trip kept landing a constant
-        // distance away inside a freshly created empty block.
+        // Why it changed content: the line number was computed from our flat read, which TRIMS
+        // trailing empty lines. For `o` at the end of the document the line that was just
+        // created is exactly such a line - invisible to the trimmed text - so the caret was
+        // addressed to the last REAL line, and the host normalised that into an extra blank line.
+        // Two rulers again: the trim says the document ends at the last non-empty line, the host
+        // says it ends one line later.
+        dom.setCursorAt(el, offset);
         const host = hostEditorOf(el);
         const sel = host && host.editor && host.editor.selection;
-        const flat = trimTrailingEmpties(dom.getFlatText(el));
-        let placed = false;
-        let line = 0;                       // the diagnostics below need it even when unplaced
-        if (sel && typeof sel.setSelection === "function") {
-          try {
-            const range = sel.getSelection();
-            const zoneId = range && range.start ? range.start.zoneId : 0;
-            line = 0;
-            for (let i = 0; i < offset && i < flat.length; i++) if (flat.charCodeAt(i) === 10) line++;
-            const at = { zoneId, line, offset: 0 };
-            sel.setSelection({ start: at, end: { zoneId, line, offset: 0 } });
-            if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
-            placed = true;
-          } catch { placed = false; }
-        }
-        if (!placed) dom.setCursorAt(el, offset);
-        // Leave the numbers behind for the next diagnosis: what we asked for and what the host
-        // says it has. Read-only.
+        if (!sel) return;
+        const p = sel.getSelection().toPosition();
+        if (p.len === 0 && p.start !== offset) dom.setCursorAt(el, offset - (p.start - offset));
+        // Read-only, for the next diagnosis: what we asked for and what the host says it has.
         try {
-          const p = sel && sel.getSelection ? sel.getSelection().toPosition() : null;
+          const q = sel.getSelection().toPosition();
           const rep = globalThis.__jsbareviReport;
           if (rep) rep("lark-caret", JSON.stringify({
-            want: offset, line, flatLen: flat.length,
-            host: p ? { start: p.start, len: p.len } : "-",
+            want: offset, flatLen: trimTrailingEmpties(dom.getFlatText(el)).length,
+            host: { start: q.start, len: q.len },
           }));
         } catch (e) { /* reporting only */ }
       } catch { /* host gone */ }
