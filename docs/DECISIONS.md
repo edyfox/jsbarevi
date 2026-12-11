@@ -1963,3 +1963,32 @@ re-key is what forces a remount; and `apply` alone never guarantees any of it.
 209 + 26 tests green. What remains opinion-free: if `keysChanged`/`domMatch` come back short in live
 use, the analysis's open questions (two kit copies, two zone renderers, wrapper plugins per business)
 say exactly where to look next - and it lists what is statically unknowable instead of guessing.
+
+**0.14.7: my verdict rejected every correct break, and my self-check read a stale object (live, 01:30).**
+
+Two numbers from the first run on the new instrument, and both were ours:
+
+```
+lark-break   {"fixed":"mismatch-restored", ...}    every press
+lark-refresh {"lines":[2,3],"keysChanged":0,"agree":false,"nodeLen":null}
+```
+
+1. **The verdict could never pass.** A break adds TWO model cells - `insertEnter()` AND
+   `insertLineMarker(attrs)` - so "raw model text == our text plus one newline" is false even when the
+   host did exactly the right thing. The court was wrong, not the host. The verdict is now the host's
+   own terms: the VISIBLE text is our text plus one newline, the line count grew by exactly one, and
+   the new line carries the source line's marker flag. Marker characters leaking into other lines,
+   extra lines or lost text still fail all three, and the model is restored.
+2. **The self-check read an object the host had already replaced.** `_forceRefresh` splices cloned
+   lines into the CONTENT STATE's zone; the `zone` we captured earlier is not it, so keys compared
+   equal and `_node` was null - which read as "the host refuses to render" when it said nothing at all.
+   Keys are now read from `content.getZoneState(zoneId)` after the call. `keysChanged > 0` is the one
+   signal only that call can produce; whether the text agrees is judged by the next read and by the
+   adapter's verify-after-write.
+
+Also corrected: the status line said "o/O is off on this host until the line break is model-native",
+which described the old ban rather than what happened. It now says the break could not be verified and
+that the document was left alone.
+
+Lesson worth keeping: **a verification is a claim about the host, and a wrong verdict looks exactly
+like a broken host.** Both numbers above were the instrument, not the subject.

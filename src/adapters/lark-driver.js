@@ -734,12 +734,19 @@ export const larkDriver = {
       if (!made.ok) { reportBreak({ fixed: "no-structural-api", offset, tried: made.tried }); return false; }
       const zoneNow = zoneOf(el);
       const rawNow = zoneNow ? modelTextOf(zoneNow) : null;
-      const after = zoneNow && rawNow !== null ? markerTable(zoneNow, rawNow).visible : null;
-      // THE VERDICT IS ON THE RAW MODEL TEXT: our text, with exactly one newline inserted at the
-      // model offset. Comparing the marker-stripped text hid exactly the pollution that broke the
-      // gesture live, so a break that adds anything else is a mismatch, repaired below.
-      const wantRaw = raw.slice(0, hostFrom) + "\n" + raw.slice(hostFrom);
-      if (rawNow === wantRaw) {
+      const tableNow = zoneNow && rawNow !== null ? markerTable(zoneNow, rawNow) : null;
+      const after = tableNow ? tableNow.visible : null;
+      // THE VERDICT, in the host's own terms. A break adds TWO model cells - the line break AND the
+      // line marker copied from the source line - so "raw text plus one newline" can never match and
+      // would reject every correct break (measured live: mismatch-restored on every press). Content
+      // is the VISIBLE text, which is exactly one newline longer, and the new line must carry the
+      // source line's marker. Anything else - a marker character leaking into other lines, extra
+      // lines, lost text - fails all three and is repaired below.
+      const linesNow = tableNow ? tableNow.rows.length : -1;
+      const grew = linesNow === table.rows.length + 1;
+      const newMarked = tableNow ? !!tableNow.rows[hostLineIndex(tableNow, hostFrom) + 1]?.marker : false;
+      const wantMarked = table.rows[hostLineIndex(table, hostFrom)]?.marker === true;
+      if (after === want && grew && newMarked === wantMarked) {
         reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
         return true;
       }
@@ -868,25 +875,27 @@ function refreshLines(zone, visibleFrom, visibleTo) {
     // THE SELF-CHECK, per write. `_forceRefresh` re-keys each line and remounts it, so a successful
     // refresh is observable twice: the key changed, and the line's node now carries the line's own
     // text. Reporting both turns "did the view take the model?" into a field instead of an opinion.
-    let keysBefore = [];
-    try { keysBefore = want.map((i) => { const l = zone.state.getLine(i); return l && typeof l.getKey === "function" ? l.getKey() : null; }); } catch { keysBefore = []; }
+    // BEFORE, read from the zone the host is about to splice (a stale reference reports nothing).
+    const keyOf = (state, i) => {
+      try { const l = state && state.getLine(i); return l && typeof l.getKey === "function" ? l.getKey() : null; } catch { return null; }
+    };
+    const keysBefore = want.map((i) => keyOf(zone.state, i));
     content._forceRefresh(zone.zoneId, want);
+    // AFTER, from the CONTENT STATE's zone: `_forceRefresh` splices clones in there, so the object we
+    // held before is not the one that changed (that is why the first self-check read 0 everywhere).
+    let stateAfter = null;
+    try { stateAfter = content.getZoneState(zone.zoneId); } catch { stateAfter = null; }
     let keysChanged = 0;
-    let domMatch = 0;
-    let nodeLen = null;
+    let agree = false;
     try {
       for (let i = 0; i < want.length; i++) {
-        const line = zone.state.getLine(want[i]);
-        if (!line) continue;
-        if (typeof line.getKey === "function" && line.getKey() !== keysBefore[i]) keysChanged++;
-        const text = typeof line.getText === "function" ? String(line.getText()) : "";
-        const node = line._node;
-        const dom = node && typeof node.textContent === "string" ? node.textContent.replace(/\u200b/g, "") : null;
-        if (dom !== null && dom.replace(/\n+$/, "") === text.replace(/\n+$/, "")) domMatch++;
-        if (dom !== null) nodeLen = dom.length;
+        if (keyOf(stateAfter, want[i]) !== keysBefore[i]) keysChanged++;
       }
+      // Agreement is judged by the caller's next read (and by the adapter's verify-after-write); the
+      // one thing only this call can tell us is whether the host re-keyed the lines we touched.
+      agree = keysChanged > 0;
     } catch { /* the self-check must never break a write */ }
-    reportRefresh({ zone: String(zone.zoneId).slice(0, 8), lines: want, keysChanged, domMatch, nodeLen });
+    reportRefresh({ zone: String(zone.zoneId).slice(0, 8), lines: want, keysChanged, agree });
     return true;
   } catch { return false; }
 }
@@ -951,6 +960,13 @@ function reportRefresh(detail) {
   try {
     globalThis.__jsbareviReport?.("lark-refresh", JSON.stringify(detail).slice(0, 400));
   } catch { /* diagnostics must never break a write */ }
+}
+
+/** Which line does a model offset fall on, in a table's own terms? */
+function hostLineIndex(table, hostOffset) {
+  const rows = table.rows || [];
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].hStart <= hostOffset) return i;
+  return 0;
 }
 
 /** A refused range, with the numbers that explain the refusal. */

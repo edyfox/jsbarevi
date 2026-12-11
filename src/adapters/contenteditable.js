@@ -1018,7 +1018,7 @@ export class ContenteditableAdapter {
         // Restore the buffer to the document and do nothing.
         this._lastText = this.driver.read(this.el);
         this.engine.setText(fromField(this._lastText), Math.min(this.engine.cursor, this._lastText.length));
-        this.onStatus?.("o/O is off on this host until the line break is model-native", "error");
+        this.onStatus?.("the line break could not be verified on this host - the document was left alone", "error");
         return;
       }
       if (opened) {
