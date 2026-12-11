@@ -50,6 +50,6 @@
   ],
   "harnesses": {
     "extension": "0.8.9",
-    "lark": "0.14.7"
+    "lark": "0.14.8"
   }
 }

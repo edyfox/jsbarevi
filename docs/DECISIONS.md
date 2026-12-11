@@ -2023,3 +2023,37 @@ and an enable switch that made a working mechanism look banned.
 
 Status: Lark now supports navigation, insert, delete (cross-line included), registers, visual, `:q`, and
 `o`/`O` - all as model writes through editor-kit's own pipeline.
+
+**0.14.8: the model lags the DOM by a debounce, and the host flushes before it applies (live, 01:49).**
+
+The last refusal ("the line break could not be verified") was not a verdict about the host at all. The map
+at that moment:
+
+```
+zoneCount:1   raw:"\n" (1 char)   dom:"24小时内回应，哪怕先发个"收到"" (17 chars)   agree:false
+```
+
+and later, a model holding the last four lines of a seven-line draft. That is the host's **debounced
+input queue**, straight from the source:
+
+```js
+new InputModel(editor, { debounceFlush })        // keystrokes merge into a queue first
+_handleContentWillApply() { this.inputModel._flushInput() }   // flushed before any apply
+_flushInput(t) { … this.timeout && (… this._doInput(FlushInput)) }   // no-op when idle
+```
+
+So for a short window the DOM holds what the user typed and the model does not. A command pressed
+inside that window computed its ranges against a stale document, the two rulers disagreed, and we
+refused with a message that was true but useless.
+
+0.14.8 flushes first, the way the host does: `flushPendingInput(host)` before every read and every edit.
+It is cheap (nothing happens unless a flush is pending) and it returns early during IME composition.
+
+Pinned by `/larkmodel?lag&clean`: a fixture whose model deliberately lags the document until
+`_flushInput` runs. A break pressed inside that window now lands on the typed text (`aaa / bbb` +
+`O` → `aaa / '' / bbb`), and the beacon says `ok`.
+
+Also: the earlier refusal paths in `insertParagraphAt` no longer refuse silently - `no-model` and
+`no-agreement` (with both texts) are reported, because "true but useless" is what cost this round.
+
+Test count 214 / 0.

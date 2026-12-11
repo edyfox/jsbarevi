@@ -635,6 +635,13 @@ const LARK_MODEL_HOST = `<!doctype html>
   const leak = q.has("leak");
   // A build that exposes no class with insertEnter: the gesture must refuse, not be faked.
   const noapi = q.has("noapi");
+  // A host whose input is DEBOUNCED: the DOM shows what the user typed and the model has not heard
+  // it yet, until inputModel._flushInput() runs. That window is when a command is pressed "too
+  // soon", and it is where o/O refused live on 2026-12-12 01:49.
+  const lag = q.has("lag");
+  // The stale-zone fixture (zone-c) exists to prove ranking; it must not be present when a test is
+  // about the debounce window, or the fallback read picks it and the test measures the wrong thing.
+  const clean = q.has("clean");
   const zoneId = "zone-a";
   window.driverLog = [];
 
@@ -805,8 +812,8 @@ const LARK_MODEL_HOST = `<!doctype html>
   }
 
   const contentState = {
-    content: new Map([["zone-c", zoneC], [zoneId, zone], ["zone-b", zoneB]]),
-    getZoneState: (id) => (id === zoneId ? zone : (id === "zone-b" ? zoneB : (id === "zone-c" ? zoneC : null))),
+    content: new Map(clean ? [[zoneId, zone]] : [["zone-c", zoneC], [zoneId, zone], ["zone-b", zoneB]]),
+    getZoneState: (id) => (id === zoneId ? zone : (!clean && id === "zone-b" ? zoneB : (!clean && id === "zone-c" ? zoneC : null))),
     // Apply a changeset in op order. A break is "enter"; the marker op records the attributes the
     // host copies onto the new line, which is the half a text newline can never carry.
     apply(cs) {
@@ -848,6 +855,13 @@ const LARK_MODEL_HOST = `<!doctype html>
       paint();
     },
   };
+  if (lag) {
+    // The host's debounce queue: keystrokes sit here until inputModel._flushInput runs (the host
+    // flushes on apply, on a timeout, or on composition end).
+    host.editor.inputModel = {
+      _flushInput: () => { if (window.__typed) { lines = window.__typed; window.__typed = null; } },
+    };
+  }
   el["__reactFiber$fixture"] = { stateNode: host, return: null };
 
   // The DOM -> model direction the host really has, used only by the last-resort path: the
@@ -918,6 +932,14 @@ const LARK_MODEL_HOST = `<!doctype html>
     paint();
   };
   window.deadText = () => el.textContent;
+  // Type-ahead: the DOM takes the text, the MODEL does not, exactly like the host's debounce window.
+  window.typeAhead = (arr) => {
+    const before = lines.slice();
+    lines = arr.slice();
+    paint();
+    lines = before;
+    window.__typed = arr.slice();
+  };
   window.lineMarkerApplied = () => lineMarkerApplied;
   // Put the HOST's selection in the other zone, as a composer with a quoted/reply area can.
   window.selectOtherZone = () => {
@@ -2059,6 +2081,26 @@ async function main() {
       check("...while the live document has the edit",
         await evaluate(dPage, "window.modelText()"), "text\n");
       try { dPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // THE DEBOUNCE WINDOW. The user typed; the DOM has it; the model does not until the host flushes.
+      // A command pressed in that window must flush first, not refuse.
+      const gPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?lag&clean`);
+      await waitFor(gPage, "!!window.ready", 10000);
+      await evaluate(gPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(gPage, `window.setLines(["aaa"]); window.reports.length = 0`);
+      await evaluate(gPage, `window.typeAhead(["aaa","bbb"])`);
+      check("the flush consumed the host queue, so the model caught up",
+        await evaluate(gPage, `(() => { const m = window.map(); return JSON.stringify([window.__typed === null, m.agree, window.readDriver(), m.raw]); })()`),
+        JSON.stringify([true, true, "aaa\nbbb", JSON.stringify("aaa\nbbb\n")]));
+      check("a break in that window still lands (the host's queue is flushed first)",
+        await evaluate(gPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...on the typed text, not the stale model",
+        await evaluate(gPage, "window.readDriver()"), "aaa\n\nbbb");
+      check("...and the beacon says it was ok",
+        await evaluate(gPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes('"fixed":"ok"'))`), true);
+      try { gPage.close(); } catch { /* ignore */ }
     }
     {
       // A build with no reachable insertEnter class: refuse, do not substitute a text newline, and

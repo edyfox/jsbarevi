@@ -131,6 +131,27 @@ function config() {
   try { return globalThis.__larkVimCfg || {}; } catch { return {}; }
 }
 
+/**
+ * Flush the host's DEBOUNCED input into the model before we read or write it.
+ *
+ * The editor buffers keystrokes: `new InputModel(editor, {debounceFlush})` merges them and applies a
+ * changeset on a timeout, on composition end, or when something else is about to apply
+ * (`_handleContentWillApply` calls `_flushInput`). So for a short window the DOM holds what the user
+ * typed and the MODEL DOES NOT - measured live 2026-12-12 01:49: model "\n" against a 17-character
+ * draft, and later a model holding only the last four lines of seven.
+ *
+ * That window is exactly when a command is pressed "too soon", and our agreement gate then refuses
+ * with a perfectly true but useless message. The host's own remedy is one call, and it is cheap: it
+ * does nothing unless a flush is pending, and it returns early during IME composition.
+ */
+function flushPendingInput(host) {
+  try {
+    const input = host && host.editor && host.editor.inputModel;
+    if (input && typeof input._flushInput === "function") { input._flushInput(); return true; }
+  } catch { /* an unflushed queue is not a reason to fail a read */ }
+  return false;
+}
+
 /** The host's own selection object, or null on an older build. */
 function selectionOf(host) {
   return (host && host.editor && host.editor.selection) || null;
@@ -369,6 +390,8 @@ function liveNodeOf(node, zone) {
  * the text it gets back.
  */
 function readBoth(node) {
+  const hostNow = hostEditorOf(node);
+  if (hostNow) flushPendingInput(hostNow);
   const live = nodeLive(node);
   const domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
   if (!modelOn()) return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
@@ -442,6 +465,10 @@ function insertThrough(zone, body) {
  * a monitor.
  */
 function applyRange(node, from, to, text) {
+  // The user's last keystrokes may still be in the host's debounce queue; ranges computed against a
+  // stale model land in the wrong place. The host flushes before applying, and so do we.
+  const hostBefore = hostEditorOf(node);
+  if (hostBefore) flushPendingInput(hostBefore);
   const body = text === undefined || text === null ? "" : String(text);
   const ruler = readBoth(node);
   const zone = ruler.zone;
@@ -715,7 +742,12 @@ export const larkDriver = {
       // different document. Verifying that against `read` would fall back to the DISPLAY when the
       // rulers disagree - the exact trap the gesture was banned for. So: no model, no break.
       const raw = zone ? modelTextOf(zone) : null;
-      if (!zone || raw === null || !agreesWith(zone, raw, dom.getFlatText(el))) return false;
+      if (!zone || raw === null) { reportBreak({ fixed: "no-model", offset }); return false; }
+      if (!agreesWith(zone, raw, dom.getFlatText(el))) {
+        // The rulers disagree even after a flush: report both, so the next diagnosis has the text.
+        reportBreak({ fixed: "no-agreement", offset, model: JSON.stringify(raw).slice(0, 60), dom: JSON.stringify(dom.getFlatText(el)).slice(0, 60) });
+        return false;
+      }
       const table = markerTable(zone, raw);
       const before = table.visible;
       const want = before.slice(0, offset) + "\n" + before.slice(offset);
