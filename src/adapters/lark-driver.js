@@ -38,9 +38,15 @@ import { domDriver } from "./contenteditable-driver.js";
 
 const HOSTS = new WeakMap();
 /** The last paragraph break this driver made: `{el, offset, after}`. See insertParagraphAt. */
+/**
+ * The last paragraph break made on the DOM path: `{el, offset, after}`.
+ *
+ * The adapter asks for the break a second time when its read-back disagrees ("mid-block split
+ * needs two"). On a host where the first call already created the line, that produced two empty
+ * lines - reported 2026-12-11 - so an immediate repeat at the same anchor is treated as satisfied.
+ * This is host-agnostic and independent of the Lark model path, which refuses `o`/`O` entirely.
+ */
 let lastBreak = null;
-/** The `o`/`O` gesture in flight: the break's text, and the caret the adapter asks for next. */
-let pendingBreak = null;
 
 /**
  * The editor instance a Lark composer is driving, found from its own DOM.
@@ -219,16 +225,7 @@ export const larkDriver = {
   // synthetic `selectionchange` events per frame, which fought the user's own selection. A
   // caret is a hint to the host, not a claim that needs proving; the edit paths carry the
   // verification, where a wrong range actually costs text.
-  place(el, offset) {
-    // The `o`/`O` gesture: the adapter places the caret immediately after the break, and that is
-    // the only place the INTENDED caret (anchor+1 for `o`, anchor for `O`) is ever stated. Capture
-    // it, so the delayed model write below does not have to guess which of the two this was.
-    if (pendingBreak && pendingBreak.el === el && Date.now() - pendingBreak.at < 400) {
-      pendingBreak.caret = offset;
-    }
-    dom.setCursorAt(el, offset);
-    return true;
-  },
+  place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
   project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
   // --- ranges -------------------------------------------------------------
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
@@ -266,111 +263,33 @@ export const larkDriver = {
    * (or the first call did nothing, because the host refused it), the text differs and the call
    * goes through as normal. Nothing else about the gesture changes.
    */
+  /**
+   * REFUSED in this host, deliberately - see the measurement below.
+   *
+   * Measured 2026-12-11 with the driver's own instrumentation, on a single `o`:
+   *
+   *   lark-break {"fixed":"attempted","ourLines":7,"hostLines":6,
+   *               "expectedLen":14,"now":"aaa\n\n\nbbb\n\n\nccc"}
+   *
+   * One break does NOT produce "the text plus one newline". The result is a structurally
+   * different document (blank lines in two places), our flat view and the host's model do not
+   * agree on the line count, and reconciling it after the fact either moves the caret or
+   * corrupts the text. Repeated presses can therefore damage a draft.
+   *
+   * So `o`/`O` are out of service here until the driver reads and writes positions in the host's
+   * own coordinate space (line/offset from the content state) instead of translating the DOM.
+   * Returning false makes the adapter report "the editor refused the edit" and leaves the
+   * document untouched - the only outcome on this host that is always safe.
+   */
   insertParagraphAt(el, offset) {
-    const snapshot = () => trimTrailingEmpties(dom.getFlatText(el));
+    if (modelOn()) return false;
+    const snapshot = () => dom.getFlatText(el);
     const now = snapshot();
     if (lastBreak && lastBreak.el === el && lastBreak.offset === offset && lastBreak.after === now) {
-      return true;
+      return true;                       // the break is already there
     }
-    // RAW, not trimmed: the spurious line is usually a TRAILING empty line, and the trimmed
-    // snapshot cannot see one. This comparison is about the DOM's own structure, not the buffer.
-    const rawBefore = dom.getFlatText(el);
-    const expected = rawBefore.slice(0, offset) + "\n" + rawBefore.slice(offset);
-    const ok = modelOn() ? applyRange(el, offset, offset, "\n") : dom.insertParagraphAt(el, offset);
-    const after = snapshot();
-    lastBreak = { el, offset, after };
-    // The caret after a structural edit, expressed in the HOST's own coordinates.
-    //
-    // A DOM position at a line boundary is what makes this host adjust its model - that is where
-    // the extra empty line came from - so after a break the caret is never written through the
-    // DOM. It is written as `{zoneId, line, offset}`, the coordinate the host stores, using the
-    // two rules its own source states:
-    //
-    //   * `line` counts from the UNTRIMMED text (a trailing empty line is exactly what `o` at the
-    //     end of the document creates, and our trimmed read hides it - that is what made 0.11.5
-    //     address the wrong line and add a blank one);
-    //   * `offset` is `1` on a line that carries a line marker, `0` otherwise, because the host
-    //     clamps `offset <= 0` to the marker: "column 0" IS offset 1 there.
-    //
-    // If the host's line object is unavailable, nothing is written and the content stays safe.
-    const snapshotText = after;
-    pendingBreak = { el, at: Date.now(), caret: null, after: snapshotText, expected, offset };
-    setTimeout(() => {
-      const pb = pendingBreak;
-      pendingBreak = null;
-      try {
-        if (!pb || pb.caret === null) return;
-        const host = hostEditorOf(el);
-        const sel = host && host.editor && host.editor.selection;
-        // ---- the "dirty hack", at the reporter's request, and it is self-checking ----
-        //
-        // We know exactly what one break should produce: the text as it was, with one "\n" at
-        // `offset`. So any extra newline the host added is identifiable character by character —
-        // and removable with a single model delete. Only the FIRST divergence is considered, and
-        // only when removing one character at it reproduces the expected text exactly; anything
-        // else is left alone and reported.
-        let fixed = "none";
-        try {
-          const settled = dom.getFlatText(el);
-          if (settled !== pb.expected) {
-            let i = 0;
-            while (i < settled.length && i < pb.expected.length && settled[i] === pb.expected[i]) i++;
-            if (settled[i] === "\n" && settled.slice(i + 1) === pb.expected.slice(i)) {
-              applyRange(el, i, i + 1, "");          // one changeset: drop the spurious line
-              fixed = dom.getFlatText(el) === pb.expected ? "removed" : "attempted";
-            } else {
-              fixed = "not-simple";
-            }
-          }
-        } catch { fixed = "threw"; }
-        try {
-          // THE number that settles the question: how many lines the HOST's model has versus how
-          // many we see. If the host has one more, the extra line is real and a DOM-only fix is
-          // futile (the next repaint restores it); if they agree, the line is a rendering
-          // artefact sitting on top of a correct model, and no content surgery is needed at all.
-          const raw = dom.getFlatText(el);
-          const ourLines = raw.split("\n").length;
-          let hostLines = -1;
-          try {
-            const selNow = host.editor.selection.getSelection();
-            const zone = selNow && selNow.start ? selNow.start.zoneId : 0;
-            const zs = host.getContentState().getZoneState(zone);
-            if (zs && typeof zs.length === "function") hostLines = zs.length();
-          } catch (e) { /* reporting only */ }
-          const rep0 = globalThis.__jsbareviReport;
-          if (rep0) rep0("lark-break", JSON.stringify({
-            fixed, want: pb.caret, ourLines, hostLines, expectedLen: pb.expected.length,
-            now: raw.slice(0, 44),
-          }));
-        } catch (e) { /* reporting only */ }
-        if (dom.getFlatText(el) !== pb.expected) return;   // only place the caret on a document
-                                                           // we can vouch for
-        if (!sel || typeof sel.setSelection !== "function") return;
-        const zoneId = (() => {
-          try { const r = sel.getSelection(); return r && r.start ? r.start.zoneId : 0; } catch { return 0; }
-        })();
-        const raw = dom.getFlatText(el);               // UNTRIMMED: the new line is in here
-        let line = 0;
-        for (let i = 0; i < pb.caret && i < raw.length; i++) if (raw.charCodeAt(i) === 10) line++;
-        let offsetInLine = 0;
-        try {
-          const zs = host.getContentState().getZoneState(zoneId);
-          const ln = zs && zs.getLine(line);
-          if (ln && typeof ln.hasLineMarker === "function" && ln.hasLineMarker()) offsetInLine = 1;
-        } catch { /* no line object: assume no marker */ }
-        const at = { zoneId, line, offset: offsetInLine };
-        sel.setSelection({ start: at, end: { zoneId, line, offset: offsetInLine } });
-        if (typeof sel.updateBrowserSelection === "function") sel.updateBrowserSelection();
-        try {
-          const p = sel.getSelection().toPosition();
-          const rep = globalThis.__jsbareviReport;
-          if (rep) rep("lark-caret", JSON.stringify({
-            stage: "model", want: pb.caret, line, offsetInLine, host: { start: p.start, len: p.len },
-            flatLen: raw.length,
-          }));
-        } catch (e) { /* reporting only */ }
-      } catch { /* host gone */ }
-    }, 40);
+    const ok = dom.insertParagraphAt(el, offset);
+    lastBreak = { el, offset, after: snapshot() };
     return ok;
   },
   insertAtCursor(text) {

@@ -1289,3 +1289,31 @@ Two beacons per gesture make the outcome unambiguous:
 
 The point of this build is not the patch. It is the answer: whether a correct end state is
 reachable at all in this seam, before spending another evening on how.
+
+**`o`/`O` are out of service on this host, until positions come from the model (0.11.12).**
+
+The measurement the reporter asked for settled it:
+
+```
+lark-break {"fixed":"attempted","ourLines":7,"hostLines":6,
+            "expectedLen":14,"now":"aaa\n\n\nbbb\n\n\nccc"}
+```
+
+One break does **not** produce "the text plus one newline". The result is a structurally different
+document (blank lines in two places), our flat view and the host's model do not agree on the line
+count, and the single-character patch ran and still could not restore the expected text. So the
+answer to "can we patch the end result first" is **no** — and repeated presses can damage a draft.
+
+Rather than leave that hazard in a daily driver, `insertParagraphAt` now returns `false` when the
+model path is on: the adapter reports that the editor refused the edit and the document is not
+touched. That is the only outcome on this host that is always safe. The DOM path (every other
+host, and the e2e fixtures) keeps the double-call dedupe from 0.11.2, which is host-agnostic.
+
+What this costs: `o` and `O` do nothing in Lark and say so on the status line. What it buys: no
+more silent draft damage while the real fix is designed — reading and writing positions in the
+host's own coordinate space (`getContentState()` lines, `{zoneId, line, offset}`), which is the
+only way "our document" and "their document" stop being two different objects.
+
+Recorded so nobody re-litigates it: everything else measured today still stands — cross-line
+replace is exact, a wrong range is refused rather than applied, `dw`/`x`/`dd`/`p` work, and the
+trailing-phantom-line trim is verified.
