@@ -633,6 +633,8 @@ const LARK_MODEL_HOST = `<!doctype html>
   // 2026-12-12 00:31 ("aaa / *bbb / * / *ccc"). It must be caught by the raw verdict and repaired,
   // never accepted because the visible text looked right.
   const leak = q.has("leak");
+  // A build that exposes no class with insertEnter: the gesture must refuse, not be faked.
+  const noapi = q.has("noapi");
   const zoneId = "zone-a";
   window.driverLog = [];
 
@@ -650,6 +652,7 @@ const LARK_MODEL_HOST = `<!doctype html>
     getLineAttributes: () => ({ toMap: () => (isMarker(i) ? { lmkr: 1 } : {}) }),
     // The host's own accessor: content with the line marker already removed.
     getText: () => lines[i] + (term(i) ? "\\n" : ""),
+    _getDelta: noapi ? undefined : () => ({ constructor: FixtureChangeset }),
   });
 
   // offsetToPoint / pointToOffset, as shipped: a flat position that lands on a line's end
@@ -827,7 +830,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   const host = {
     // The registry the host resolves classes through (it uses it for Range), so the structural
     // path can reach the same class the host itself would use for a paragraph break.
-    editor: { selection, modulesContainer: new Map([["Changeset", FixtureChangeset]]) },
+    editor: { selection, modulesContainer: noapi ? new Map() : new Map([["Changeset", FixtureChangeset]]) },
     insertData(text) {
       const p = selection.getSelection().toPosition();
       const body = noisy && String(text) === "\\n" ? "\\n\\n" : (text === undefined ? "" : String(text));
@@ -1899,7 +1902,7 @@ async function main() {
 
       // o/O: one newline at the anchor, and the settled document is exactly "the text plus one
       // newline". This is the measurement the gesture was taken out of service for.
-      await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"])`);
+      await evaluate(mPage, `window.setLines(["aaabbb"])`);
       check("o/O inserts one break through the model",
         await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
       check("...and the settled document is the text plus exactly one newline",
@@ -1930,11 +1933,9 @@ async function main() {
         await evaluate(mPage, `window.pos().start === 4 && window.pos().len === 0`), true);
       check("...while the document is untouched by the caret write",
         await evaluate(mPage, "window.driver.read(window.editor)"), "aaa\nbbb\n\nccc");
-      await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = false; window.setLines(["aaabbb"])`);
-      check("with breakEdits off o/O is refused, not faked",
-        await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
-      check("...and the document is untouched",
-        await evaluate(mPage, "window.readDriver()"), "aaabbb");
+      // NO ENABLE SWITCH. The gesture refuses only when the host's own break primitive cannot be
+      // reached, and it says so instead of faking a text newline.
+      await evaluate(mPage, `window.setLines(["aaabbb"])`);
 
       // A stale model must never be trusted for a READ, and it must not dead-end the field: the
       // first live run refused every deletion when the model disagreed and the reporter lost
@@ -2021,7 +2022,7 @@ async function main() {
       await waitFor(qPage, "!!window.ready", 10000);
       await evaluate(qPage, `document.getElementById("editor").focus()`);
       await sleep(150);
-      await evaluate(qPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"]); window.reports.length = 0`);
+      await evaluate(qPage, `window.setLines(["aaabbb"]); window.reports.length = 0`);
       check("a break the host turns into a different document is refused",
         await evaluate(qPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
       check("...the HOST's model is put back, not just the screen",
@@ -2058,6 +2059,21 @@ async function main() {
       check("...while the live document has the edit",
         await evaluate(dPage, "window.modelText()"), "text\n");
       try { dPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // A build with no reachable insertEnter class: refuse, do not substitute a text newline, and
+      // say which routes were tried.
+      const aPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?noapi`);
+      await waitFor(aPage, "!!window.ready", 10000);
+      await evaluate(aPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(aPage, `window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("with no reachable break primitive the gesture is refused",
+        await evaluate(aPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
+      check("...the document is untouched", await evaluate(aPage, "window.readDriver()"), "aaabbb");
+      check("...and the beacon names the routes it tried",
+        await evaluate(aPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("no-structural-api"))`), true);
+      try { aPage.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last

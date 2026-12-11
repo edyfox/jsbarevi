@@ -692,25 +692,24 @@ export const larkDriver = {
     return applyRange(el, offset, offset, text);
   },
   /**
-   * `o` / `O`: one newline, inserted through the model at the anchor.
+   * `o` / `O`: the host's own paragraph break, in the model, then the host's own line refresh.
    *
-   * OUT OF SERVICE UNTIL A LIVE RUN PROVES IT (`breakEdits`, default false).
+   * There is no enable switch. A gesture either lands verifiably or is refused with a reason:
    *
-   * Measured 2026-12-11: with the range projected through the DOM, one break did NOT produce
-   * "the text plus one newline" - `{"fixed":"attempted","ourLines":7,"hostLines":6,
-   * expectedLen":14,"now":"aaa\n\n\nbbb\n\n\nccc"}` - i.e. blank lines in two places, and
-   * repeated presses damaged a draft. That measurement was taken against the wrong ruler (the
-   * same one that made every cross-line range land one character early), so the break is being
-   * re-measured in the model's own space rather than re-litigated: the probe runs the real
-   * function on a seeded document, and `breakEdits` stays false until that run says the settled
-   * text is exactly one newline at the anchor.
+   *   - the model must be readable, addressable, and agree with the document (else refuse);
+   *   - the break must be the host's shape - `insertEnter()` plus `insertLineMarker(attrs)` - and
+   *     the class that builds it must be reachable (else `no-structural-api` and refuse);
+   *   - the RAW model text after the write must be exactly our text plus one newline, and the touched
+   *     lines must have been re-keyed and re-rendered (`_forceRefresh`), else the model is restored
+   *     and the gesture refused;
+   *   - only then is the caret written, in the same model coordinates.
    *
-   * Returning false makes the adapter report "the editor refused the edit" and leaves the
-   * document untouched - the only outcome on this host that is always safe.
+   * A configuration flag on top of that was a second, weaker guard: it made the gesture look banned
+   * while the real guard lived in the code, and it invited turning the gesture on without the
+   * evidence. The evidence is now the beacon (`lark-break` + `lark-refresh`), per gesture.
    */
   insertParagraphAt(el, offset) {
     if (modelOn()) {
-      if (config().breakEdits !== true) return false;
       const zone = zoneOf(el);
       // MODEL ONLY. A break is structural: the host can accept a change and still end up with a
       // different document. Verifying that against `read` would fall back to the DISPLAY when the

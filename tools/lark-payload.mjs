@@ -54,9 +54,6 @@ const DEFAULT_CONFIG = {
   // true, so naming it here cannot change what the composer does today.
   driver: "lark",
   driverEdits: false,
-  // o/O through the model. Off until a live battery run says one break produces exactly the
-  // text plus one newline (see docs/DECISIONS.md, 0.12.0).
-  breakEdits: false,
   // Measure the edit path in the live host (F10, or "auto" on first focus). Mutates the
   // composer, so it refuses to run on a composer that already has text in it.
   probeEdits: false,
@@ -482,18 +479,14 @@ function main() {
       { name: "delete-first-line-with-terminator", want: "ccc", go: function () {
         driver.deleteRange(el, 0, 4);
       } },
-      // the structural case o/O uses, on a fresh single line. The gesture is out of service in
-      // production until a live run proves it (breakEdits), so the battery turns the switch on
-      // for THIS step only and back off again: the measurement must go through the real function,
-      // and it must not leave the composer's behaviour changed behind it.
+      // the structural case o/O uses, on a fresh single line: the same function production calls,
+      // with no switch to turn on - the gesture is refused only when the model or the host's own
+      // break primitive says it cannot be done.
       { name: "seed-one-line", want: "aaabbb", go: function () {
         select(0, 4000); sync(); host.insertData("aaabbb");
       } },
       { name: "paragraph-end-of-line", want: "aaa" + NL + "bbb", go: function () {
-        var cfg = globalThis.__larkVimCfg || (globalThis.__larkVimCfg = {});
-        var was = cfg.breakEdits;
-        cfg.breakEdits = true;
-        try { driver.insertParagraphAt(el, 3); } finally { cfg.breakEdits = was; }
+        driver.insertParagraphAt(el, 3);
       } },
       // restore: whole-document write first (no range rounding), then trim anything past the
       // saved length. The previous run left a trailing blank line, which is why.
