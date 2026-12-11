@@ -666,6 +666,7 @@ export class ContenteditableAdapter {
       mode: moment.mode || "NORMAL",
       pointerAge: moment.pointerAt ? Date.now() - moment.pointerAt : null,
       windowBlurAge: this._windowBlurAt ? Date.now() - this._windowBlurAt : null,
+      documentLeft: moment.documentLeft === true,
       deliberate,
     });
     return deliberate ? moment : null;
