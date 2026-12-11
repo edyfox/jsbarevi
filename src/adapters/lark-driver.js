@@ -175,6 +175,36 @@ function hostPosition(el, host, offset) {
  * of them agrees. A refused edit is reported by the adapter; a mis-placed one silently eats a
  * character.
  */
+/**
+ * Put the caret at `offset`, and compensate for a systematic error.
+ *
+ * The block-adjacent ambiguity is a CONSTANT in practice (two characters on the report that
+ * produced this: `aaaaaa/bbbbbb/cccccc`, Escape landing on the 4th character of the last line
+ * instead of the 6th, twice in a row). So measure where the host actually put it, subtract
+ * that delta, and place again — instead of trying fixed candidate positions and hoping one of
+ * them is the right shape.
+ */
+function placeCaret(el, host, offset) {
+  const read = (target) => {
+    if (target < 0) return null;
+    dom.setCursorAt(el, target);
+    syncSelection();
+    const p = hostRange(host);
+    return p && p.len === 0 ? p.start : null;
+  };
+  const first = read(offset);
+  if (first === offset) return true;
+  if (typeof first === "number") {
+    const second = read(offset - (first - offset));
+    if (second === offset) return true;
+    if (typeof second === "number" && read(offset - (second - offset)) === offset) return true;
+  }
+  for (const nudge of [1, -1, 2, -2, 3, -3]) {
+    if (read(offset + nudge) === offset) return true;
+  }
+  return false;
+}
+
 function placeRange(el, host, from, to) {
   const want = { start: from, len: to - from };
   // Verification needs the host to expose its own selection. If it does not (a stripped build,
@@ -293,6 +323,9 @@ export const larkDriver = {
     if (!modelOn()) { dom.projectRange(el, from, to); return true; }
     const host = hostEditorOf(el);
     if (!host) { dom.projectRange(el, from, to); return true; }
+    // A caret is the hot path (every movement, every mode change) and its error is a constant,
+    // so measure and compensate. A range gets the strategy loop, which tries shapes.
+    if (from === to) return placeCaret(el, host, from);
     return placeRange(el, host, from, to);
   },
   // --- ranges -------------------------------------------------------------
