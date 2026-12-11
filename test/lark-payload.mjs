@@ -70,6 +70,8 @@ function build() {
     // Lark driver here must change NOTHING until `driverEdits` is true, which is why the
     // engine checks below still run on the default path.
     driver: "lark", driverEdits: false,
+    // The measurement battery, on its manual trigger, so the case below can run it.
+    probeEdits: true,
   }));
   try {
     execFileSync(process.execPath, [path.join(ROOT, "tools", "lark-payload.mjs")], {
@@ -178,6 +180,34 @@ async function main() {
     // (`gateSelector`, `enabled`) is a file edit followed by a Lark restart — no re-patch.
     check("the gate config is present in the page",
       await evaluate(page, "globalThis.__larkVimCfg && globalThis.__larkVimCfg.gateSelector"), "[class*=chat]");
+
+    // ---- the measurement probe: a refusal must say WHAT it refused ------------
+    //
+    // The first live run of this battery answered "composer not empty (23 chars)", which is
+    // not actionable: 23 characters can be a draft someone can see or content the host keeps
+    // behind their back. So the probe reports the focused element and a preview BEFORE any
+    // guard, and this pins that it does — the fixture composer has text, so the guard must
+    // refuse, and the refusal must carry the shape.
+    {
+      await evaluate(page, `(() => {
+        window.__probe = [];
+        globalThis.__jsbareviReport = (src, detail) => window.__probe.push([src, detail]);
+        const el = document.getElementById("chat");
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+      await sleep(150);
+      const probeLog = await evaluate(page, "JSON.stringify(window.__probe)");
+      const lines = JSON.parse(probeLog);
+      const target = lines.find(([src]) => src === "lark-model-target");
+      const skip = lines.find(([src]) => src === "lark-model");
+      check("the probe says which element it aimed at", !!target, true);
+      check("...with the text it found, not just a count",
+        target ? /^hello world/.test(JSON.parse(target[1]).preview) : null, true);
+      check("...and a refusal carries that shape too",
+        skip ? /skipped: composer not empty \(11 chars\): hello world/.test(skip[1]) : null, true);
+    }
   } finally {
     try { page?.close(); } catch {}
     child.kill("SIGKILL");

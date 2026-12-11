@@ -258,11 +258,36 @@ function main() {
   // the first focus. Diagnostics here and on the beacon, because this app has no console.
   //
   // It runs ONLY on an EMPTY composer and tries to leave it empty: a draft is never touched.
+  // Where the probe reports. Same function the payload already publishes for the adapter
+  // (__jsbareviReport), so production is unchanged, but a page or a test can wrap that
+  // global and capture the battery's output, which is the only way to pin this in CI.
+  var probeReport = function (src, detail) {
+    var sink = globalThis.__jsbareviReport;
+    if (typeof sink === "function" && sink !== report) {
+      try { sink(src, detail); return; } catch (e) {}
+    }
+    report(src, detail);
+  };
   var probeEdits = function () {
     var el = document.activeElement;
-    if (!el || !el.isContentEditable) { report("lark-model", "no contenteditable focused"); return; }
+    if (!el || !el.isContentEditable) { probeReport("lark-model", "no contenteditable focused"); return; }
     var read = function () { return String(el.innerText || el.textContent || ""); };
-    if (read().length) { report("lark-model", "skipped: composer not empty (" + read().length + " chars)"); return; }
+    var CFG0 = globalThis.__larkVimCfg || {};
+    // WHICH editable and WHAT is in it, always, before any guard. A refusal that only says
+    // "23 chars" cannot be acted on: it is the difference between a draft the user can see
+    // and content the host keeps in the composer that the user cannot (a placeholder zone, a
+    // reply chip, a stale node). Report the shape, then decide.
+    var cls = String(el.className || "").slice(0, 80);
+    var now = read();
+    probeReport("lark-model-target", JSON.stringify({
+      tag: el.tagName, cls: cls, len: now.length, modelLen: null,
+      preview: now.slice(0, 60), blank: !String(now).trim(),
+    }));
+    var force = String(CFG0.probeEdits).toLowerCase() === "force";
+    if (now.length && !force) {
+      probeReport("lark-model", "skipped: composer not empty (" + now.length + " chars): " + now.slice(0, 40));
+      return;
+    }
     var host = null;
     try { host = globalThis.jsbareviHostEditor ? globalThis.jsbareviHostEditor(el) : null } catch (e) {}
     var proto = [];
@@ -274,7 +299,7 @@ function main() {
       } catch (e) {}
       return "";
     };
-    report("lark-model-host", JSON.stringify({
+    probeReport("lark-model-host", JSON.stringify({
       found: !!host,
       insertData: typeof (host && host.insertData),
       editor: typeof (host && host.editor),
@@ -309,7 +334,15 @@ function main() {
       } catch (e) { return false }
     };
 
+    // The battery assumes it starts from an empty composer, and in "force" mode it starts
+    // from whatever the user had — so capture that first and put it back at the end. A
+    // measurement must not cost someone their draft.
+    var saved = model() || read();
     var jobs = [
+      { name: "clear-to-start", want: "", go: function () {
+        select(0, 4000); host.insertData("");
+        if (read().length && typeof host.setText === "function") host.setText("");
+      } },
       { name: "insert", want: "abc", go: function () { select(0, 0); host.insertData("abc"); } },
       { name: "replace-2-of-3", want: "XYc", go: function () { select(0, 2); host.insertData("XY"); } },
       { name: "delete-all", want: "", go: function () { select(0, 3); host.insertData(""); } },
@@ -327,20 +360,26 @@ function main() {
         try { ev.__jsbareviSynthetic = true } catch (e) {}
         el.dispatchEvent(ev);
       } },
-      // Leave it empty even if the host refused everything above.
-      { name: "cleanup", want: "", go: function () {
-        select(0, 500); host.insertData("");
-        if (read().length && typeof host.setText === "function") host.setText("");
+      // Put the composer back the way it was found, whatever the host did above.
+      { name: "restore", want: saved, go: function () {
+        select(0, 4000); host.insertData(saved);
+        if (read() !== saved && typeof host.setText === "function") host.setText(saved);
       } },
     ];
     var run = function () {
       var job = jobs.shift();
-      if (!job) { report("lark-model-done", "empty=" + (read().length === 0)); return; }
+      if (!job) {
+        probeReport("lark-model-done", JSON.stringify({
+          empty: read().length === 0, restored: read() === saved, savedLen: saved.length,
+          final: read().slice(0, 60),
+        }));
+        return;
+      }
       var outcome = "ok";
       try { job.go() } catch (e) { outcome = "threw: " + String(e && e.message || e) }
       var m = model();
       setTimeout(function () {
-        report("lark-model-step", JSON.stringify({
+        probeReport("lark-model-step", JSON.stringify({
           step: job.name, outcome: outcome, want: job.want,
           model: m.slice(0, 60), dom: read().slice(0, 60),
           applied: m === job.want || read() === job.want
