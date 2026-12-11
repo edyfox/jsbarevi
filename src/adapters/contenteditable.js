@@ -124,6 +124,16 @@ export class ContenteditableAdapter {
     // How THIS host turns a range into a real edit (see contenteditable-driver.js).
     // Default: the browser's own pipeline via selection + execCommand.
     this.driver = driverFrom(opts);
+    // WHAT THIS HOST DOES WHEN THE TWO DISAGREE. Not a host-name check: a strategy supplied once,
+    // by the harness that knows its own layer. The DOM-owned default is the browser's behaviour,
+    // which has been paid for by every host this project supports.
+    //
+    //   onHostRevert      "slow"  finish the command one edit per tick (the DOM is the document)
+    //                     "drop"  abandon it and report (the host owns the document; retrying
+    //                             through the view is a fight the view always loses)
+    //   lineOpenFallback  "text"  a text newline IS a paragraph break (a flat host)
+    //                     "refuse"  only the host's own structural op is acceptable
+    this.policy = { onHostRevert: "slow", lineOpenFallback: "text", ...(opts.policy || {}) };
     this.caret = opts.caret === false ? null : new BlockCaret(el, { enabled: opts.caret !== false });
     this.highlight = new SelectionHighlight(el);
 
@@ -1107,12 +1117,11 @@ export class ContenteditableAdapter {
         this._verifySoon();
         return;
       }
-      if (!breaksOnly && this.driver.modelOnly?.() === true) {
-        // A MODEL-OWNING HOST IS NEVER RETRIED THROUGH THE DOM. "One character per tick" is the
-        // contenteditable layer, and on this host that layer is the VIEW - the host owns the
-        // document, so finishing the command slowly means fighting it through the thing it
-        // repaints from. That is the Google Keep dead end in miniature. Adopt what the host has,
-        // report it, and let the next command start from a document we can address.
+      if (!breaksOnly && this.policy.onHostRevert === "drop") {
+        // NOT RETRIED THROUGH THE VIEW. "One character per tick" is the contenteditable layer,
+        // which on a model-owning host is a repaint target, not a document — the Google Keep dead
+        // end in miniature. Adopt what the host has, report it, and let the next command start from
+        // a document we can address.
         this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
         return;
       }
@@ -1168,7 +1177,7 @@ export class ContenteditableAdapter {
       // One repaint is proof enough: from here on this host gets one edit per tick. The
       // edit that revealed it is absorbed rather than chased — a host that just refused
       // would only refuse again, and chasing it would fight the person typing.
-      if (this.driver.modelOnly?.() === true) {
+      if (this.policy.onHostRevert === "drop") {
         // ...except on a host that owns the document: the slow path is the view layer, and this
         // host repaints from the model. Absorb, report, and never crawl (see _commit).
         this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
@@ -1215,9 +1224,9 @@ export class ContenteditableAdapter {
     traceState("open-line", { kind, at, lineStart, anchor, blocks: blocks.length });
     if (!this.driver.insertParagraphAt(this.el, anchor)) {
       // Three outcomes, and they are NOT the same thing:
-      //   "blocked" - the host forbids the gesture: the caller must not complete it as text
+      //   "blocked" - this host accepts only its own structural break: do NOT complete it as text
       //   false     - not a structural candidate (flat host, a non-newline diff): fall through
-      if (typeof this.driver.lineOpenBlocked === "function" && this.driver.lineOpenBlocked()) return "blocked";
+      if (this.policy.lineOpenFallback === "refuse") return "blocked";
       return false;
     }
     let text = this.driver.read(this.el);

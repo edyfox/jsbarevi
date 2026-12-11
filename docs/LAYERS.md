@@ -72,3 +72,19 @@ dumping ground and the seam is being bypassed.
 | Host bridge | `test/contenteditable-e2e.mjs` (110, real Chrome, incl. two driver cases), `test/e2e-cdp.mjs` |
 | Attach + UI | `test/extension-e2e.mjs` (74, the PACKAGED artifact) |
 | Delivery | `test/extension-e2e.mjs`, `test/duplicate-injection.mjs`, `test/lark-payload.mjs`, `test/cursor-host-payload.mjs`, `test/webview-payload.mjs`, `test/sites.mjs` |
+
+## Layer 4, after the split: one entry point per harness (2026-12-12)
+
+Delivery is not one bundle with switches. Each harness is its own artifact with its own entry:
+
+| entry | composes | ships as |
+|---|---|---|
+| `src/harness/glue.js` (`installHarness(env)`) | the shared half: eligibility, attach lifecycle, escape guard, key dispatch, `:q`, diagnostics | neither, imported by both |
+| `extension/src/content.js` | glue + `chrome.storage` settings + site deny list + service-worker `:e` + popup protocol + `domDriver` | the Chrome extension |
+| `harness/lark/entry.js` | glue + its gate + its beacon + `larkDriver` + the model host's `policy` | the Lark payload |
+
+The rule that keeps layer 4 honest: **shared code contains no host-name check.** A difference between
+harnesses is expressed by which modules the entry composes, or by data passed once (`policy`,
+`drivers`, `attachOptions`). `tools/check-separation.mjs` reads the BUILT files and both builders call
+it, so compiling one harness into the other's artifact fails the build rather than being noticed
+later.

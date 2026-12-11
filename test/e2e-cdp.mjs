@@ -1320,7 +1320,8 @@ async function main() {
     // Compare against what the page itself is running, never a literal here: this check
     // hard-coded `0.1.0+` and so blessed the stale label for five releases.
     const loadedBuild = await evaluate(session, "window.jsbarevi.build");
-    check(":version reports the build the page loaded", versionLine, `jsbarevi ${loadedBuild}`);
+    const loadedLabel = await evaluate(session, "window.jsbarevi.label");
+    check(":version reports the harness, its number, the build and the engine", versionLine, loadedLabel);
     check("...and that build names the commit, not just the semver",
       /^\d+\.\d+\.\d+\+[0-9a-f]{7}(?:\+dirty)?$/.test(loadedBuild), true);
 

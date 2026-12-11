@@ -165,21 +165,29 @@ import { BUILD as STAMP, VERSION as ENGINE_BUILT, HARNESS_VERSION as BUNDLE_VERS
 
 // WHICH HARNESS AM I, AND WHICH NUMBER IS MINE?
 //
-// The bundled content script is always the EXTENSION harness (input box, textarea, no-model
-// contenteditable). A page-world payload for one app declares its own identity before it loads us -
-// `globalThis.jsbareviHarness = {name, version, engine}` - and that is what :version reports and what
-// the status line shows, because that is the harness the user is actually running.
-//
-// One number per artefact, and the engine's number is not the artefact's: a change to the Lark
-// harness must never move the Chrome Web Store version. The store sees ONE version (the extension
-// harness's, in the manifest); everything internal is shown by :version.
-const harnessDeclared = (() => { try { return globalThis.jsbareviHarness || null; } catch { return null; } })();
-export const HARNESS = (harnessDeclared && harnessDeclared.name) || "extension";
-export const HARNESS_VERSION = (harnessDeclared && harnessDeclared.version) || BUNDLE_VERSION;
-export const ENGINE_VERSION = (harnessDeclared && harnessDeclared.engine) || ENGINE_BUILT;
-export const BUILD = `${HARNESS_VERSION}+${STAMP}`;
+// The bundled script is built FOR one harness, and that harness knows its own numbers. It declares
+// them once, at install (`setHarnessIdentity`), instead of the shared code sniffing a global: a
+// shared module that reads a page-visible key is a switch, and switches are what this split removes.
+// The defaults below describe the artifact the shared bundle is built as.
+let identity = {
+  name: "extension",
+  version: BUNDLE_VERSION,
+  engine: ENGINE_BUILT,
+};
+export function setHarnessIdentity(declared) {
+  if (!declared) return;
+  identity = {
+    name: String(declared.name || identity.name),
+    version: String(declared.version || identity.version),
+    engine: String(declared.engine || identity.engine),
+  };
+}
+export const HARNESS = () => identity.name;
+export const HARNESS_VERSION = () => identity.version;
+export const ENGINE_VERSION = () => identity.engine;
+export const BUILD = () => `${identity.version}+${STAMP}`;
 /** The one line :version prints: the harness, its number, the build, and the engine behind it. */
-export const VERSION_LABEL = `jsbarevi ${HARNESS} ${BUILD} (engine ${ENGINE_VERSION})`;
+export const versionLabel = () => `jsbarevi ${identity.name} ${identity.version}+${STAMP} (engine ${identity.engine})`;
 
 // ONE adapter per field. A host that re-renders (Keep) can hand us the same node twice,
 // and two engines on one document is the failure this project already paid for once: the
@@ -195,13 +203,13 @@ export function attach(el, opts = {}) {
   // A stale page is invisible otherwise: say which build is running.
   if (typeof console !== "undefined") {
     const what = el.hasAttribute("contenteditable") ? "contenteditable" : el.tagName.toLowerCase();
-    console.info(`[jsbarevi] ${BUILD} attached to`, what);
+    console.info(`[jsbarevi] ${BUILD()} attached to`, what);
   }
   // …and say it where a person can read it without a console: "is the engine alive, and
   // which build?" was a 20-minute question twice on 2026-11-30 (a reload that silently
   // stopped injecting looked exactly like a broken undo). `:version` needs a working
   // engine in NORMAL mode, which is the thing that was broken.
-  try { document.documentElement.dataset.jsbareviBuild = BUILD; } catch { /* no document */ }
+  try { document.documentElement.dataset.jsbareviBuild = BUILD(); } catch { /* no document */ }
   const Adapter = adapterFor(el);
   const clipboard = opts.clipboard || clipboardFor();
   // Only the focused field's status line is visible, so the last attach owns the sink.
@@ -211,7 +219,7 @@ export function attach(el, opts = {}) {
     clipboard,
     // the full stamp, not just the semver: ":version" is the in-field way to tell
     // one commit from another, which is what a stale page looks like from inside
-    version: VERSION_LABEL,
+    version: versionLabel(),
     onStatus: (msg, kind) => ui.status(msg, kind),
     onModeChange: (mode, count) => {
       // The MAIN-world Escape blocker reads this: while the marker is present, a
@@ -311,7 +319,6 @@ export { ContenteditableAdapter } from "./adapters/contenteditable.js";
 // The write path of a contenteditable host, swappable through `attach(el, { driver })`.
 // A host that owns its document model supplies its own; the default is the browser's.
 export { domDriver } from "./adapters/contenteditable-driver.js";
-// The one host that owns its own document model: apply the change through `editor-kit`'s
-// changeset instead of guessing with `execCommand`. The file's header carries the
-// measurements; `docs/DECISIONS.md` 2026-12-11 says why this is a driver, not an engine `if`.
-export { larkDriver, hostEditorOf, larkModelMap } from "./adapters/lark-driver.js";
+// The Lark driver is NOT exported from here. It is a per-app harness: `harness/lark/entry.js`
+// imports it directly, so the extension bundle cannot accidentally compile it in (measured
+// 2026-12-12: it did, and `npm run check:separation` now fails the build if it comes back).

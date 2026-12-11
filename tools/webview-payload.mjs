@@ -30,6 +30,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { bundleContentScripts } from "./bundle-content.mjs";
+import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "webview-payload.js");
@@ -100,7 +101,7 @@ function main() {
   const cfg = config();
   const { content, blocker, build } = bundleContentScripts();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const stamp = `${pkg.version}+${build.stamp ?? build.build ?? "unknown"}`;
+  const stamp = `${harnessVersion(pkg, "extension")}+${build.stamp ?? build.build ?? "unknown"}`;
 
   const payload = `/* ${BANNER} — engine jsbarevi ${stamp} · see _repos/jsbarevi/tools/webview-payload.mjs */
 ;(function () {

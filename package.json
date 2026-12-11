@@ -22,7 +22,7 @@
     "audit:undo": "node tools/audit-undo.mjs",
     "store:shots": "node tools/build-extension.mjs --no-zip && node tools/store-screenshots.mjs",
     "test:ce": "node tools/stamp-build.mjs && node test/contenteditable-e2e.mjs",
-    "test:all": "node tools/stamp-build.mjs && node tools/audit-undo.mjs && node test/dev-server.mjs && node test/cursor.mjs && node test/unit.mjs && node test/sites.mjs && node test/editor-session.mjs && node test/pytextfilter-integration.mjs && node test/run-engine-tests.mjs && node test/differential.mjs && node test/registers-matrix.mjs && node test/e2e-cdp.mjs && node test/contenteditable-e2e.mjs && node tools/build-extension.mjs --no-zip && node test/extension-e2e.mjs && node test/duplicate-injection.mjs && node test/lark-payload.mjs && node test/cursor-host-payload.mjs && node test/webview-payload.mjs",
+    "test:all": "node tools/stamp-build.mjs && node tools/audit-undo.mjs && node test/dev-server.mjs && node test/cursor.mjs && node test/unit.mjs && node test/sites.mjs && node test/editor-session.mjs && node test/pytextfilter-integration.mjs && node test/run-engine-tests.mjs && node test/differential.mjs && node test/registers-matrix.mjs && node test/e2e-cdp.mjs && node test/contenteditable-e2e.mjs && node tools/build-extension.mjs --no-zip && node test/extension-e2e.mjs && node test/duplicate-injection.mjs && node test/lark-payload.mjs && node test/cursor-host-payload.mjs && node test/webview-payload.mjs && node tools/check-separation.mjs --strict",
     "lark:payload": "node tools/lark-payload.mjs --print-install",
     "cursor:payload": "node tools/cursor-payload.mjs --print-install",
     "test:lark": "node test/lark-payload.mjs",
@@ -50,6 +50,6 @@
   ],
   "harnesses": {
     "extension": "0.8.9",
-    "lark": "0.13.0"
+    "lark": "0.14.0"
   }
 }

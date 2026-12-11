@@ -478,7 +478,8 @@ const LARK_DRIVER_HOST = `<!doctype html>
 <div class="lark-chat-composer"><div id="editor" contenteditable="true">alpha beta gamma<br>delta</div></div>
 <script type="module">
   const el = document.getElementById("editor");
-  const { attach, larkDriver } = await import("/src/entry.js");
+  const { attach } = await import("/src/entry.js");
+  const { larkDriver } = await import("/src/adapters/lark-driver.js");
   const query = new URLSearchParams(location.search);
   const withHost = !query.has("nohost");
   window.driverLog = [];
@@ -578,7 +579,8 @@ const LARK_TRAIL_HOST = `<!doctype html>
 <meta charset="utf-8">
 <div id="editor" contenteditable="true"><div class="ace-line">aaaaaa</div><div class="ace-line">bbbbbb</div><div class="ace-line">cccccc</div><div class="ace-line"><br></div><div class="ace-line"><br></div></div>
 <script type="module">
-  const { attach, larkDriver } = await import("/src/entry.js");
+  const { attach } = await import("/src/entry.js");
+  const { larkDriver } = await import("/src/adapters/lark-driver.js");
   const el = document.getElementById("editor");
   window.handle = attach(el, { editorUrl: "", driver: larkDriver });
   window.editor = el;
@@ -615,7 +617,8 @@ const LARK_MODEL_HOST = `<!doctype html>
 <div class="lark-chat-composer"><div id="editor" contenteditable="true"></div></div>
 <script type="module">
   const el = document.getElementById("editor");
-  const { attach, larkDriver, larkModelMap } = await import("/src/entry.js");
+  const { attach } = await import("/src/entry.js");
+  const { larkDriver, larkModelMap } = await import("/src/adapters/lark-driver.js");
   const q = new URLSearchParams(location.search);
   const eolLast = !q.has("noEol");
   // A MARKED line: the model carries the marker character, the DOM renders a glyph. That is the
@@ -870,7 +873,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   window.reports = [];
   globalThis.__jsbareviReport = (src, detail) => { window.reports.push(src + "|" + String(detail).slice(0, 240)); };
   paint();                                  // the fixture starts with a document, like a real one
-  window.handle = attach(el, { editorUrl: "", driver: larkDriver });
+  window.handle = attach(el, { editorUrl: "", driver: larkDriver, policy: { onHostRevert: "drop", lineOpenFallback: "refuse" } });
   window.editor = el;
   window.driver = larkDriver;
   window.setLines = (arr) => { host.setText(arr.join("\\n")); };

@@ -567,18 +567,6 @@ function readText(node) {
 export const larkDriver = {
   name: "lark",
 
-  /**
-   * This host owns its document, so the DOM is a VIEW and nothing may be done through it.
-   *
-   * The adapter asks this before it retries an edit "the slow way": one character per tick is the
-   * contenteditable layer, and on a model-owning host that layer is a repaint target, not a
-   * document. Working through it is the Google Keep dead end - the app decides what the text is,
-   * so a retry through the view is a fight the view always loses.
-   */
-  modelOnly() {
-    return modelOn();
-  },
-
   capabilities() {
     // While the model path is off this driver IS the default driver, so it must report the
     // same scope — including the payload's own `destructiveEdits` knob.
@@ -705,19 +693,6 @@ export const larkDriver = {
    * Returning false makes the adapter report "the editor refused the edit" and leaves the
    * document untouched - the only outcome on this host that is always safe.
    */
-  /**
-   * Does this host forbid `o`/`O` outright?
-   *
-   * On a model-owned host the answer is YES whenever the model path is on — because a text
-   * newline is never an acceptable substitute for a structural break. Returning false from
-   * `insertParagraphAt` used to let the adapter complete the gesture through the text path, which
-   * is how the same caret bug survived every "the gesture is refused" claim. The adapter asks this
-   * and, when it is true, leaves the document alone instead.
-   */
-  lineOpenBlocked() {
-    return modelOn();
-  },
-
   insertParagraphAt(el, offset) {
     if (modelOn()) {
       if (config().breakEdits !== true) return false;

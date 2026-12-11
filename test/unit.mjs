@@ -641,11 +641,13 @@ console.log("\n\x1b[1mreplace mode: R\x1b[0m");
 }
 
 {
-  // :version carries the build, so a stale page is identifiable from inside the field
-  const e = mk("abc\n", 0, { version: "0.1.0+abc1234" });
+  // :version prints exactly the label the HOST supplies, because the numbers are per artefact and
+  // the engine has no business knowing the scheme. The adapter builds "jsbarevi <harness> <ver>+<stamp>
+  // (engine <ver>)"; a bare engine prints what it was given.
+  const e = mk("abc\n", 0, { version: "jsbarevi extension 0.8.9+abc1234 (engine 0.6.25)" });
   e.feed(":");
   const r = e.submitPrompt("version");
-  eq(":version reports the build, not just the semver", r.ex.message, "jsbarevi 0.1.0+abc1234");
+  eq(":version prints the host's label verbatim", r.ex.message, "jsbarevi extension 0.8.9+abc1234 (engine 0.6.25)");
 }
 
 {

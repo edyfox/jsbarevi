@@ -35,8 +35,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { bundleContentScripts } from "./bundle-content.mjs";
+import { bundleHarnessEntry, blurGuardSource } from "./bundle-content.mjs";
 import { harnessVersion, engineVersion, readPackage as readHarnessPackage } from "./harness-version.mjs";
+import { currentBuild } from "./build-id.mjs";
+import { violations, describe } from "./check-separation.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "lark-payload.js");
@@ -136,10 +138,21 @@ function gate(cfg) {
 
 function main() {
   const cfg = config();
-  const { content, blocker, build } = bundleContentScripts();
+  // THE LARK ARTIFACT IS ITS OWN. It is the Lark entry bundled over the shared engine and glue -
+  // never the extension's content script, which carries the deny list, chrome.* wiring and the popup
+  // protocol this host has no use for.
+  const bundled = bundleHarnessEntry("harness/lark/entry.js", { onceGlobal: "__jsbareviLarkPayload", label: "lark" });
+  const content = bundled.source;
+  const blocker = blurGuardSource();
+  const build = currentBuild({ cwd: ROOT, harness: "lark" });
 
   const cfgPkg = readHarnessPackage(ROOT);
   const larkStamp = `${harnessVersion(cfgPkg, "lark")}+${(build && build.stamp) || "unknown"}`;
+  // THE PAYLOAD SHIPS ITS OWN HARNESS ONLY: no deny list, no chrome.* wiring, no popup protocol.
+  const foreign = violations(content, "the LARK payload");
+  if (foreign.length) {
+    throw new Error(`the Lark payload carries the extension harness: ${foreign.map(([n, c]) => `${n} x${c}`).join(", ")}. ${describe("the LARK payload")}`);
+  }
   const payload = `/* jsbarevi lark ${larkStamp} (engine ${engineVersion(cfgPkg)}) - Lark harness */
 ;(function () {
   if (globalThis.__larkVimInjected) return;

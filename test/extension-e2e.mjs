@@ -214,7 +214,7 @@ async function main() {
     worker = found.session;
     extId = new URL(found.target.url).host;
     checkMatch("service worker is the packaged background.js", found.target.url, /^chrome-extension:\/\/[a-p]{32}\/background\.js$/);
-    check("the packaged manifest is the one running", await evaluate(worker, "chrome.runtime.getManifest().version"), version.version);
+    check("the packaged manifest is the one running", await evaluate(worker, "chrome.runtime.getManifest().version"), version.harness_version || version.version);
     check("the worker has the storage permission", await evaluate(worker, "typeof chrome.storage.local.get"), "function");
 
     // Settings before the first focus: a transport is built when a field attaches, so
@@ -266,7 +266,9 @@ async function main() {
 
     // ---- :version tells you which build is running ------------------------
     await typeKeys(page, ":version<CR>");
-    check(":version reports the packaged stamp", await evaluate(page, "document.querySelector('.jsbarevi-line').textContent"), `jsbarevi ${PACKAGED.version_name}`);
+    check(":version reports the harness, its number and the engine",
+      await evaluate(page, "document.querySelector('.jsbarevi-line').textContent"),
+      `jsbarevi extension ${PACKAGED.version_name} (engine ${PACKAGED.version})`);
 
     // ---- :e through the service worker ------------------------------------
     await typeKeys(page, ":e<CR>");

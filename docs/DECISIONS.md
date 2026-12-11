@@ -1797,3 +1797,33 @@ host-name checks; a harness-specific behaviour is expressed by which modules the
 BUILT artifacts and reports which foreign identifiers are present. `--strict` exits non-zero, and is
 the state the build must reach; today it prints the punch list above. The split itself is the next
 task, guarded by the 205 contenteditable + 26 payload tests.
+
+**The split, executed: two entry points, two artifacts, no host checks in shared code (2026-12-12).**
+
+Follows the entry above. The punch list it left is now empty, and the reason it is empty is
+structural rather than conditional:
+
+| was | now |
+|---|---|
+| `extension/src/content.js` — 672 lines: settings, deny list, `:e` transport, key dispatch, escape guard, the popup protocol, **and the Lark driver** | `src/harness/glue.js` — the shared half, as an `installHarness(env)` factory. `extension/src/content.js` is its extension composition (`chrome.storage`, deny list, service-worker `:e`, popup) |
+| the Lark payload inlined `build-extension`'s `content.js` | the Lark payload bundles `harness/lark/entry.js` — its own gate, its own driver, the same engine and glue |
+| `driver.modelOnly?.()` / `driver.lineOpenBlocked?.()` inside the shared adapter | `attach(el, { policy })`: `onHostRevert: "slow" \| "drop"`, `lineOpenFallback: "text" \| "refuse"`. The extension passes nothing; `harness/lark/entry.js` passes the model host's two answers |
+| `src/entry.js` exported `larkDriver` (so the extension compiled it in) | it exports `attach`, `domDriver`, and `setHarnessIdentity`; the Lark entry imports its driver from `src/adapters/lark-driver.js` |
+| the shared entry sniffed `globalThis.jsbareviHarness` | the harness declares its identity once (`setHarnessIdentity`), so `:version` and the banner name the harness without a switch in shared code |
+
+**Measured result** (`npm run check:separation`, now `--strict` in `test:all`, and called by BOTH
+builders so contamination fails the build):
+
+```
+ok the EXTENSION bundle: clean
+ok the LARK payload: clean
+```
+
+Before: extension carried `larkDriver`, `hostEditorOf`, `insertEntry`, `modelOnly`, `lineOpenBlocked`,
+`jsbareviHarness`; the payload carried `sitePatterns`, `isExcluded`, `chrome.runtime`,
+`jsbarevi:settings`. After: neither carries the other's code, and neither carries a host-name check.
+
+Cost: 2 entry files (~130 lines together), `glue.js` (the old content script, re-shaped), and the
+adapter's three gates collapsed into one policy object. Behaviour is unchanged on both sides — 205
+contenteditable tests, 26 payload tests, and the packaged-extension suite all green — which is the
+only reason to believe a refactor of this size landed rather than moved the problem.

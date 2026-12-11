@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { currentBuild } from "./build-id.mjs";
 import { harnessVersion } from "./harness-version.mjs";
+import { violations, describe } from "./check-separation.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXT = path.join(ROOT, "extension");
@@ -195,6 +196,12 @@ async function main() {
     if (/^\s*(import|export)\s/m.test(text)) fail(`${name} contains module syntax; it must be a classic script`);
   }
   const content = fs.readFileSync(path.join(OUT, "content.js"), "utf8");
+  // THE EXTENSION SHIPS ITS OWN HARNESS ONLY. Lark is a per-app harness: shipping it means the store
+  // version carries code the extension cannot use (measured 2026-12-12). Fail here, not in a report.
+  const foreign = violations(content, "the EXTENSION bundle");
+  if (foreign.length) {
+    fail(`the extension bundle carries another harness: ${foreign.map(([n, c]) => `${n} x${c}`).join(", ")}. ${describe("the EXTENSION bundle")}`);
+  }
 
   // A hard-coded semver in the artifact is how `:version` printed `0.1.0+<commit>` on
   // every build up to 0.6.0. The prefix must come from package.json; if a literal

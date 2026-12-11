@@ -60,7 +60,7 @@ zeta eta theta</textarea>
   const entry = await import("../src/entry.js");
   // A stale cached page is otherwise indistinguishable from a broken one.
   document.getElementById("build").textContent = entry.BUILD;
-  window.jsbarevi = { textarea: h1, single: h2, hscroll: h3, ready: true, build: entry.BUILD };
+  window.jsbarevi = { textarea: h1, single: h2, hscroll: h3, ready: true, build: entry.BUILD(), label: entry.versionLabel() };
 </script>
 </body>
 </html>
