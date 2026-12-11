@@ -66,6 +66,10 @@ function build() {
   fs.writeFileSync(cfg, JSON.stringify({
     enabled: true, gateSelector: "[class*=chat]", logFocus: false, trace: false,
     slowEdits: false, destructiveEdits: true,
+    // The write path the payload names, and the probe bridge it reads it from. Naming the
+    // Lark driver here must change NOTHING until `driverEdits` is true, which is why the
+    // engine checks below still run on the default path.
+    driver: "lark", driverEdits: false,
   }));
   try {
     execFileSync(process.execPath, [path.join(ROOT, "tools", "lark-payload.mjs")], {
@@ -105,6 +109,11 @@ async function main() {
 
     console.log("\n\x1b[1mthe payload installs itself like a Lark shell would\x1b[0m");
     check("the payload ran", await evaluate(page, "!!globalThis.__larkVimInjected"), true);
+    check("it names the write path the page needs", await evaluate(page, "globalThis.jsbareviDriverName"), "lark");
+    check("it publishes the host-editor lookup the probe measures through",
+      await evaluate(page, "typeof globalThis.jsbareviHostEditor"), "function");
+    check("...and with driverEdits off the named driver is the default one",
+      await evaluate(page, `(globalThis.__larkVimCfg || {}).driverEdits === undefined || globalThis.__larkVimCfg.driverEdits === false`), true);
     check("it defines the host gate the content script asks for",
       await evaluate(page, "typeof globalThis.jsbareviHostGate"), "function");
     // A Chrome page always has a `chrome` object; what a Lark page lacks is the

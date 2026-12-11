@@ -459,10 +459,85 @@ button{margin-top:12px}</style>
   window.ready = true;
 </script>`;
 
+// ---- a LARK-shaped composer: the host owns its own document model ------------
+//
+// What the real composer looks like from the page world, measured on 2026-12-11 from the
+// shipped containers (there is no DevTools in Lark): a React 18 fibRE hangs off the DOM node
+// (`__reactFiber$<random>`), the base-editor component on that fiber stores the editor, and
+// it publishes `insertData(text)`, which builds ONE changeset against its own model and
+// repaints. This fixture reproduces exactly that shape, so the driver's discovery (fiber
+// walk), its edit (host selection + insertData) and its inert default are testable without
+// a live Lark.
+const LARK_DRIVER_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}</style>
+<div class="lark-chat-composer"><div id="editor" contenteditable="true">alpha beta gamma<br>delta</div></div>
+<script type="module">
+  const el = document.getElementById("editor");
+  const { attach, larkDriver } = await import("/src/entry.js");
+  const query = new URLSearchParams(location.search);
+  const withHost = !query.has("nohost");
+  window.driverLog = [];
+
+  // The model the host owns. Everything the driver does goes through insertData; if the
+  // driver cheats with execCommand, \`model\` stops matching \`flat()\` and the checks notice.
+  let model = "alpha beta gamma\\ndelta";
+  const flat = () => [...el.childNodes].map((n) =>
+    n.nodeType === 3 ? n.data : n.tagName === "BR" ? "\\n" : n.textContent).join("");
+  const repaint = (caret) => {
+    el.textContent = model;
+    try {
+      const node = el.firstChild || el;
+      const r = document.createRange();
+      const at = Math.min(caret, (el.textContent || "").length);
+      if (node.nodeType === 3) r.setStart(node, at); else r.setStart(el, 0);
+      r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    } catch { /* the fixture's own caret is best-effort */ }
+  };
+  const offsetOf = (node, offset) => {
+    let acc = 0, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n;
+    while ((n = w.nextNode())) { if (n === node) return acc + offset; acc += n.data.length; }
+    return acc;
+  };
+  const rangeNow = () => {
+    const s = getSelection();
+    if (!s.rangeCount) return null;
+    const r = s.getRangeAt(0);
+    if (!el.contains(r.startContainer)) return null;
+    const start = offsetOf(r.startContainer, r.startOffset);
+    return { start, len: offsetOf(r.endContainer, r.endOffset) - start };
+  };
+
+  const host = {
+    // the ONE edit primitive: retain(start).delete(len).insert(text) against the model
+    insertData(text) {
+      const r = rangeNow();
+      if (!r) { window.driverLog.push("insertData:no-selection"); return; }
+      model = model.slice(0, r.start) + String(text || "") + model.slice(r.start + r.len);
+      repaint(r.start + String(text || "").length);
+      window.driverLog.push("insertData");
+    },
+    getText() { return model; },
+    setText(t) { model = String(t || ""); repaint(0); },
+    getContentState() { return { model }; },
+  };
+  if (withHost) {
+    // React 18's key on a DOM node. The component instance sits on the fiber's stateNode.
+    el["__reactFiber$fixture"] = { stateNode: host, return: null };
+  }
+  // What the beacon serves for this host: the model path is the thing under test.
+  globalThis.__larkVimCfg = { driverEdits: !query.has("inert") };
+  window.handle = attach(el, { editorUrl: "", driver: larkDriver });
+  window.flat = flat;
+  window.modelText = () => model;
+  window.ready = true;
+</script>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/adopt"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/larkdriver", "/adopt"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -475,6 +550,7 @@ function serve() {
         : url === "/blocks" ? BLOCK_HOST
         : url === "/reattach" ? REATTACH_HOST
         : url === "/driver" ? DRIVER_HOST
+        : url === "/larkdriver" ? LARK_DRIVER_HOST
         : url === "/adopt" ? ADOPT_HOST : PAGE);
       return;
     }
@@ -1313,6 +1389,54 @@ async function main() {
       check("...and the status line says the host refused it",
         await evaluate(rPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
       try { rPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- the Lark driver: the host applies the change, not the DOM -------------
+    //
+    // Three properties, none of which is visible from the text alone:
+    //   * with the model path ON, the edit goes through the host's own `insertData`, so its
+    //     model and the document cannot disagree;
+    //   * with it OFF (the deployed default) the driver IS the default driver, so naming it
+    //     in a payload cannot change what a composer does today;
+    //   * with no host found (an unpatched or unexpected Lark build) the edit is REFUSED and
+    //     reported, never written around.
+    for (const [label, query, want, wantInsert] of [
+      ["the model path carries the edit", "", "beta gamma\ndelta", true],
+      ["an inert driver is the default driver", "?inert", "beta gamma\ndelta", false],
+    ]) {
+      const lPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkdriver${query}`);
+      await waitFor(lPage, "!!window.ready", 10000);
+      await evaluate(lPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(lPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(lPage, "dw");
+      await sleep(300);
+      check(label, await evaluate(lPage, "window.flat()"), want);
+      check(`...${wantInsert ? "through insertData" : "not through insertData"}`,
+        await evaluate(lPage, `window.driverLog.includes("insertData")`), wantInsert);
+      if (wantInsert) {
+        // On the inert path the DOM was edited by the browser and the host's model never
+        // heard about it — that is precisely today's behaviour, and why it is inert.
+        check("...and the host's model agrees with the document",
+          await evaluate(lPage, "window.modelText() === window.flat()"), true);
+      }
+      try { lPage.close(); } catch { /* ignore */ }
+    }
+    {
+      const nPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkdriver?nohost`);
+      await waitFor(nPage, "!!window.ready", 10000);
+      await evaluate(nPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await typeKeys(nPage, "<Escape>");
+      await sleep(80);
+      await typeKeys(nPage, "dw");
+      await sleep(300);
+      check("with no host editor the edit is refused, not faked",
+        await evaluate(nPage, "window.flat()"), "alpha beta gamma\ndelta");
+      check("...and the status line says the host refused it",
+        await evaluate(nPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
+      try { nPage.close(); } catch { /* ignore */ }
     }
 
     // ---- a silent host clear must not be undone by a click or a focus ---------

@@ -294,3 +294,7 @@ export { ContenteditableAdapter } from "./adapters/contenteditable.js";
 // The write path of a contenteditable host, swappable through `attach(el, { driver })`.
 // A host that owns its document model supplies its own; the default is the browser's.
 export { domDriver } from "./adapters/contenteditable-driver.js";
+// The one host that owns its own document model: apply the change through `editor-kit`'s
+// changeset instead of guessing with `execCommand`. The file's header carries the
+// measurements; `docs/DECISIONS.md` 2026-12-11 says why this is a driver, not an engine `if`.
+export { larkDriver, hostEditorOf } from "./adapters/lark-driver.js";

@@ -41,7 +41,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "lark-payload.js");
 const CONFIG = path.join(ROOT, "..", "..", "_local", "scratchpad", "ext-injection", "config", "lark.json");
 const BEACON = "http://127.0.0.1:8765";
-const DEFAULT_CONFIG = { enabled: true, gateSelector: "[class*=chat]", logFocus: true };
+const DEFAULT_CONFIG = {
+  enabled: true, gateSelector: "[class*=chat]", logFocus: true,
+  // Which write path this host needs. `lark` = apply the change through editor-kit's own
+  // changeset (src/adapters/lark-driver.js). The driver is INERT until `driverEdits` is
+  // true, so naming it here cannot change what the composer does today.
+  driver: "lark",
+  driverEdits: false,
+  // Measure the edit path in the live host (F10, or "auto" on first focus). Mutates the
+  // composer, so it refuses to run on a composer that already has text in it.
+  probeEdits: false,
+};
 
 const args = process.argv.slice(2);
 const printInstall = args.includes("--print-install");
@@ -92,10 +102,15 @@ function gate(cfg) {
           " | host=" + (host ? String(host.className || "").slice(0, 80) : "-"));
       }
     }
+    if (CFG.probeEdits === "auto" && host && !globalThis.__larkVimProbed) {
+      // Once per page, a moment after the first eligible focus: the composer has to be
+      // empty for the battery to run at all, so the probe refuses rather than guesses.
+      globalThis.__larkVimProbed = true;
+      setTimeout(function () { try { probeEdits() } catch (e) {} }, 500);
+    }
     return !!host;
   };
-  report("lark-gated", ${JSON.stringify(cfg.gateSelector)});
-`;
+  report("lark-gated", ${JSON.stringify(cfg.gateSelector)});`;
 }
 
 function main() {
@@ -235,12 +250,129 @@ function main() {
     }, 200);
   }, true);
 
+  // --- probe: does this host apply a ranged edit through its OWN model? -----------
+  //
+  // The driver (src/adapters/lark-driver.js) is written but INERT (driverEdits: false):
+  // a static read of the container can prove the API exists, not that a change applied to a
+  // live composer survives. This measures it in place: F10, or probeEdits "auto" once on
+  // the first focus. Diagnostics here and on the beacon, because this app has no console.
+  //
+  // It runs ONLY on an EMPTY composer and tries to leave it empty: a draft is never touched.
+  var probeEdits = function () {
+    var el = document.activeElement;
+    if (!el || !el.isContentEditable) { report("lark-model", "no contenteditable focused"); return; }
+    var read = function () { return String(el.innerText || el.textContent || ""); };
+    if (read().length) { report("lark-model", "skipped: composer not empty (" + read().length + " chars)"); return; }
+    var host = null;
+    try { host = globalThis.jsbareviHostEditor ? globalThis.jsbareviHostEditor(el) : null } catch (e) {}
+    var proto = [];
+    try { proto = host ? Object.getOwnPropertyNames(Object.getPrototypeOf(host) || {}) : [] } catch (e) {}
+    var model = function () {
+      try {
+        if (host && typeof host.getText === "function") return String(host.getText());
+        if (host && host.editor && typeof host.editor.getText === "function") return String(host.editor.getText());
+      } catch (e) {}
+      return "";
+    };
+    report("lark-model-host", JSON.stringify({
+      found: !!host,
+      insertData: typeof (host && host.insertData),
+      editor: typeof (host && host.editor),
+      getText: typeof (host && host.getText),
+      setText: typeof (host && host.setText),
+      contentState: typeof (host && host.getContentState),
+      internalEditor: typeof (host && host.editor && host.editor.execCommand),
+      proto: proto.slice(0, 26)
+    }));
+    if (!host || typeof host.insertData !== "function") return;
+
+    // Flat-offset projection, text nodes only: the probe edits plain runs on purpose, so it
+    // does not need the block-aware walker the real driver already has.
+    var select = function (from, to) {
+      try {
+        var nodes = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), n;
+        while ((n = w.nextNode())) nodes.push(n);
+        var at = function (off) {
+          var acc = 0;
+          for (var i = 0; i < nodes.length; i++) {
+            var L = nodes[i].data.length;
+            if (off <= acc + L) return [nodes[i], off - acc];
+            acc += L;
+          }
+          var last = nodes[nodes.length - 1];
+          return last ? [last, last.data.length] : [el, 0];
+        };
+        var a = at(from), b = at(to), r = document.createRange(), st = getSelection();
+        r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]);
+        st.removeAllRanges(); st.addRange(r);
+        return true;
+      } catch (e) { return false }
+    };
+
+    var jobs = [
+      { name: "insert", want: "abc", go: function () { select(0, 0); host.insertData("abc"); } },
+      { name: "replace-2-of-3", want: "XYc", go: function () { select(0, 2); host.insertData("XY"); } },
+      { name: "delete-all", want: "", go: function () { select(0, 3); host.insertData(""); } },
+      // A burst of three separate model deletes, the shape the "keys" capability exists for.
+      { name: "burst-3-deletes", want: "", go: function () {
+        select(0, 0); host.insertData("abcd");
+        select(0, 1); host.insertData("");
+        select(0, 1); host.insertData("");
+        select(0, 1); host.insertData("");
+      } },
+      // A synthetic beforeinput, the other candidate write path: does the host act on it?
+      { name: "beforeinput-insertText", want: "B", go: function () {
+        select(0, 0);
+        var ev = new InputEvent("beforeinput", { inputType: "insertText", data: "B", bubbles: true, cancelable: true });
+        try { ev.__jsbareviSynthetic = true } catch (e) {}
+        el.dispatchEvent(ev);
+      } },
+      // Leave it empty even if the host refused everything above.
+      { name: "cleanup", want: "", go: function () {
+        select(0, 500); host.insertData("");
+        if (read().length && typeof host.setText === "function") host.setText("");
+      } },
+    ];
+    var run = function () {
+      var job = jobs.shift();
+      if (!job) { report("lark-model-done", "empty=" + (read().length === 0)); return; }
+      var outcome = "ok";
+      try { job.go() } catch (e) { outcome = "threw: " + String(e && e.message || e) }
+      var m = model();
+      setTimeout(function () {
+        report("lark-model-step", JSON.stringify({
+          step: job.name, outcome: outcome, want: job.want,
+          model: m.slice(0, 60), dom: read().slice(0, 60),
+          applied: m === job.want || read() === job.want
+        }));
+        run();
+      }, 250);
+    };
+    run();
+  };
+  window.addEventListener("keydown", function (e) {
+    var CFG = globalThis.__larkVimCfg || {};
+    if (!CFG.probeEdits || e.key !== "F10") return;
+    var el = document.activeElement;
+    if (!el || !el.isContentEditable) return;
+    e.preventDefault();
+    probeEdits();
+  }, true);
+
   // Runtime config lives on the beacon server: changing the gate needs no re-patch.
   globalThis.__larkVimCfg = ${JSON.stringify(cfg)};
+  // Which write path this page needs, read by the content script at attach time. Set from
+  // the baked config now and re-set when the beacon answers, so picking a driver is a
+  // config edit plus a page load — the same promise the gate already makes.
+  var applyDriverName = function () {
+    var c = globalThis.__larkVimCfg || {};
+    globalThis.jsbareviDriverName = c.driver || "";
+  };
+  applyDriverName();
   try {
     fetch(BEACON + "/lark-config.json", { cache: "no-store" })
       .then(function (r) { return r.json() })
-      .then(function (c) { Object.assign(globalThis.__larkVimCfg, c || {}) })
+      .then(function (c) { Object.assign(globalThis.__larkVimCfg, c || {}); applyDriverName() })
       .catch(function () {});
   } catch (e) {}
 ${gate(cfg)}

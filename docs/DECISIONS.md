@@ -985,3 +985,69 @@ real CDP click).
 Not addressed here, deliberately: the host's silent clear itself. Making a framework fire
 `input` is out of our reach, and adopting on entry is the robust answer — we react to the
 document we actually have instead of demanding a notification it never promised.
+
+## Lark stops being a guest: the change goes through the host's own changeset (2026-12-11, 0.9.0)
+
+The Lark seam was scoped to navigation, insert and `:q` (`destructiveEdits: false`) because
+`editor-kit` keeps its own document model and repaints from it: our `execCommand` edits were
+guesses, and its refusals arrived as one-character deletions, re-inserted text and padded
+structure. The driver seam (above, same day) is where that gets fixed — a different WRITE
+PATH, not a different engine.
+
+**Measured before writing any of it**, because Lark has no DevTools and no CDP
+(`DevTools remote debugging is disallowed by the system admin`), so the only honest source is
+the shipped containers themselves. They are world-readable, so this needs no root:
+
+| question | answer | evidence |
+|---|---|---|
+| Is there a page-reachable object that can change text? | **Yes — the editor instance, via the React fiber.** React 18 is vendored by the shell, the composer's class component stores it (`this.editor = t` in `handleInit`), and it publishes **`insertData(text)`**, which builds ONE changeset — `new Changeset({zoneId}).retain(start).delete(len).insert(text)` — and calls `contentState.apply(...)`. | `resource.asar → js/shared-vendors-messenger-react18.js` (the `__reactFiber` key); `messenger.asar → common/4e04926cb0.js` (`baseEditor2`, 75 `this.editor.*` sites), `common/21a6b22668.js` (the chat composer that passes `innerdocbody`) |
+| Is there a module registry to hook instead? | **Not reachable from the page.** The app is **rspack**, not webpack: no `webpackChunk` global, and the runtime is an ES module that `export`s `__webpack_require__`. Chunks register by exporting `__webpack_modules__`, which the runtime merges into a private registry. Reaching it means importing the runtime by URL — a second, deeper asar hook for no gain, since the instance is already reachable. | `runtime~my-ai-chat/8b969a0675.js` (`export{E as __webpack_require__}`) |
+| Can `execCommand` carry a text edit? | **No.** Every call site in the app passes a RICH-INSERT command (`FILE`, `LINK`, `MENTION`, `EMOJI`, `CODE_BLOCK_V2`, `USE_PLUGIN_DELTASET`). There is no plain insert/delete command, so it cannot express "replace this range". | 40 `execCommand(` call sites in `messenger.asar`, deduped |
+| Is there a window global? | **No.** Nothing on `window` hands back an editor, and the composer is discovered the way the gate already does it: by focus, from `.innerdocbody` upward. | grep of both containers |
+
+**Built: `src/adapters/lark-driver.js`.** `insertData` is the whole edit (retain + delete +
+insert in one transaction), and the range it uses is the HOST's own selection — so the driver
+projects the range onto the DOM selection first and then asks the host to apply it. That is
+also why it is not a rewrite of the policy above: the adapter still diffs, still snapshots,
+and still re-reads after the write, and a host that ignores the change is reported as
+`edit-reverted` rather than papered over.
+
+**Discovery, and why it is a fiber walk.** `hostEditorOf(el)` looks for `__reactFiber$*`
+on the node and walks `return` until it finds an object with `insertData`. A class
+component's fiber `stateNode` IS the instance, so this needs no module ids, no internals and
+no knowledge of which component in the chain holds it. It is cached per node in a `WeakMap`
+and re-resolved whenever the cached object stops looking like a host.
+
+**Selection of the driver needs no caller change.** The payload names a write path
+(`globalThis.jsbareviDriverName`, from the beacon config); the shared content script resolves
+that name (`HOST_DRIVERS`) and passes it as `attach(el, { driver })`. `attach()`'s options and
+every other host are untouched, and a name that is absent or unknown still resolves to the
+default driver — so an old payload, the extension, and Cursor/OpenCode/Devin behave exactly
+as before.
+
+**Inert until a live composer says otherwise.** `driverEdits: false` is the deployed
+default: while it is false every method delegates to `domDriver`, so naming the driver cannot
+change what the composer does today. Flipping it is a beacon config edit plus a page load, no
+re-patch — the promise the gate already makes. The switch is read **per commit**, so it can
+be flipped inside one session.
+
+**Measurement apparatus, not a claim.** A static read proves the API exists; it cannot prove
+a change survives in a live composer. `probeEdits` (F10 in a composer, or `"auto"` once on
+first focus) runs a battery — insert, a 2-of-3 ranged replace, delete-all, a three-delete
+burst, a synthetic `beforeinput`, then cleanup — and beacons `model` AND `dom` text per step,
+because the interesting failure is the two disagreeing. It refuses to run on a composer that
+already has text, and it tries to leave the composer empty.
+
+**Pinned by tests, and falsified at least once in the writing:**
+- `test/contenteditable-e2e.mjs` `/larkdriver` — the model path carries the edit through
+  `insertData` (host model === document after), the inert driver is the default driver, and
+  with no host editor the edit is REFUSED with an error status rather than faked.
+- `test/lark-payload.mjs` — the payload names the write path, publishes the host-editor
+  lookup, and with `driverEdits` off still behaves like the default driver.
+- The first version of the driver treated `projectRange`'s return as a verdict; it returns
+  nothing, so every model edit was refused and the e2e caught it on the first run. The
+  adapter never judges it either — that is what verify-after-write is for.
+
+Not done, deliberately: `editor.execCommand` (rich-insert only, above), the rspack runtime
+import (a deeper hook for no capability), and turning `driverEdits` on before the probe has
+been read in a live composer.

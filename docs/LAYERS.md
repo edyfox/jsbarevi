@@ -47,6 +47,11 @@ The order that keeps this true: extract the seam as a pure refactor with every e
 test green (done for contenteditable on 2026-12-11), and only then write the host driver
 against a real consumer.
 
+The first real consumer is Lark: `src/adapters/lark-driver.js` applies an edit as one
+changeset through `editor-kit`'s own `insertData`, with the payload naming it
+(`jsbareviDriverName`) and the content script resolving the name. Inert until
+`driverEdits` is true — see `docs/DECISIONS.md` 2026-12-11, 0.9.0.
+
 ## Churn, measured (so the boundary is defended with numbers, not vibes)
 
 | layer | LOC | commits touching it, 2026-11-25 → 12-11 |

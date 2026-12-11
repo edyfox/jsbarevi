@@ -15,6 +15,7 @@
 // would have got on its own.
 
 import { attach } from "../../src/entry.js";
+import { larkDriver, hostEditorOf } from "../../src/entry.js";
 import { HttpEditorSession } from "../../src/adapters/editor-session.js";
 import { pageTheme, refreshTheme } from "../../src/adapters/theme.js";
 import { isExcluded, sitePatterns } from "./sites.js";
@@ -335,12 +336,39 @@ document.addEventListener("focusout", (e) => {
   trace(`${nameOf(el)} blurred — vi is armed again`);
 }, true);
 
+/**
+ * The write paths a page-world payload can name.
+ *
+ * One entry today: Lark's composer, which owns its document model and applies edits through
+ * `editor-kit`'s own changeset. A name that is absent or unknown resolves to `undefined`,
+ * and `attach()` then uses the default driver — so an old payload, the extension, and every
+ * other host keep exactly what they had.
+ */
+const HOST_DRIVERS = { lark: larkDriver };
+
+function hostDriverFor(name) {
+  if (!name) return undefined;
+  return HOST_DRIVERS[name];
+}
+
+// The payload's measurement probe needs the SAME "which editor is this composer driving"
+// answer the driver uses. Publishing the function rather than a second walk is what keeps
+// the probe honest about the thing it measures.
+globalThis.jsbareviHostEditor = hostEditorOf;
+
 /** One field, one adapter, one UI. Attaching twice would mean two engines. */
 function attachField(el) {
   if (active.has(el) || quitFields.has(el) || !isEligible(el) || !document.body) return null;
   let handle = null;
   handle = attach(el, {
     startMode: settings.startMode === "normal" ? "normal" : "insert",
+    // Which write path this page needs, named by the page itself.
+    //
+    // A page-world payload (Lark, Cursor) knows its host; the extension does not. So the
+    // payload sets `globalThis.jsbareviDriverName`, this one lookup resolves it, and
+    // `attach()` keeps the same options it always had. Absent or unknown ⇒ the default
+    // driver, which is what every other host already gets.
+    driver: hostDriverFor(globalThis.jsbareviDriverName),
     sessionFactory: (engine) => new HttpEditorSession({
       engine,
       url: settings.editorUrl || DEFAULTS.editorUrl,
