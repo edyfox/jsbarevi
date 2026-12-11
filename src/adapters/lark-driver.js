@@ -274,32 +274,27 @@ export const larkDriver = {
    * correct by the measured delta before giving up.
    */
   place(el, offset) {
-    if (!modelOn()) return dom.setCursorAt(el, offset);
-    const host = hostEditorOf(el);
-    if (!host || !hostRange(host)) return dom.setCursorAt(el, offset);
-    const atOffset = (target) => {
-      if (target < 0) return null;
-      dom.setCursorAt(el, target);
-      syncSelection();
-      const p = hostRange(host);
-      return p && p.len === 0 ? p.start : null;
-    };
-    const landed = atOffset(offset);
-    if (landed === offset) return true;
-    // The host reports where it actually put the caret; subtract the error and try once more.
-    if (typeof landed === "number") {
-      const corrected = atOffset(offset - (landed - offset));
-      if (corrected === offset) return true;
-      if (typeof corrected === "number" && atOffset(offset - (corrected - offset)) === offset) return true;
-    }
-    // Last resort: neighbours, in order of how likely a block boundary is to have eaten one.
-    for (const nudge of [1, -1, 2, -2, 3, -3]) {
-      if (atOffset(offset + nudge) === offset) return true;
-    }
-    return false;
+    // Every NORMAL-mode movement writes the caret through `project` (see the adapter's
+    // _writeSelection), so this is only the explicit "put it here" path.
+    return this.project(el, offset, offset);
   },
-  project: (el, from, to) => dom.projectRange(el, from, to),
-
+  /**
+   * Put the selection on [from, to) — the caret in NORMAL mode, a range in VISUAL — and
+   * PROVE the host agrees.
+   *
+   * Measured 2026-12-11, and it is the last one: `place()` was verified from 0.10.8 but the
+   * adapter moves the NORMAL caret with `driver.project`, which was still an unverified DOM
+   * write. Result, reported from live use on `aaaaaa/bbbbbb/cccccc`: Escape put the caret on
+   * the 4th character of the last line instead of the 6th, and `i` then kept that wrong caret
+   * (INSERT deliberately does not move it). Two characters early, every time, because the
+   * block-adjacent offsets are exactly where the DOM position is ambiguous.
+   */
+  project(el, from, to) {
+    if (!modelOn()) { dom.projectRange(el, from, to); return true; }
+    const host = hostEditorOf(el);
+    if (!host) { dom.projectRange(el, from, to); return true; }
+    return placeRange(el, host, from, to);
+  },
   // --- ranges -------------------------------------------------------------
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
   snapInsert: (el, offset) => dom.snapInsert(el, offset),
