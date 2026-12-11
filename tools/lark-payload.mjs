@@ -324,7 +324,14 @@ function main() {
     // so the model text is zone-scoped and cannot judge anything. Empty lines in the DOM
     // carry zero-width placeholders, which is why every naive comparison in that run read
     // false; strip them before comparing.
-    var readNow = function () { return strip(read()); };
+    // THE DRIVER'S OWN SPACE. The previous run mixed three coordinate systems: the driver reads
+    // 'dom.getFlatText' (blocks joined by a newline, so a trailing empty block counts), the
+    // probe compared against 'innerText' (which pads empty lines with zero-width characters),
+    // and it projected with a text-node walker of its own. With one trailing empty line the
+    // three disagree by exactly one character, and every placement then looks off by one --
+    // which is what the 18:45 run measured. Measure in the space the code under test uses.
+    var readNow = function () { return strip(driver.read(el)); };
+    var inner = function () { return strip(String(el.innerText || el.textContent || "")); };
     // The host's own idea of the selection: {zoneId, start, len}. Reported before and after
     // every step, because "did the model selection actually move" is the whole question.
     var pos = function () {
@@ -346,24 +353,7 @@ function main() {
     // Flat-offset projection, text nodes only: the probe edits plain runs on purpose, so it
     // does not need the block-aware walker the real driver already has.
     var select = function (from, to) {
-      try {
-        var nodes = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), n;
-        while ((n = w.nextNode())) nodes.push(n);
-        var at = function (off) {
-          var acc = 0;
-          for (var i = 0; i < nodes.length; i++) {
-            var L = nodes[i].data.length;
-            if (off <= acc + L) return [nodes[i], off - acc];
-            acc += L;
-          }
-          var last = nodes[nodes.length - 1];
-          return last ? [last, last.data.length] : [el, 0];
-        };
-        var a = at(from), b = at(to), r = document.createRange(), st = getSelection();
-        r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]);
-        st.removeAllRanges(); st.addRange(r);
-        return true;
-      } catch (e) { return false }
+      try { driver.project(el, from, to); return true; } catch (e) { return false; }
     };
 
     // The battery assumes it starts from an empty composer, and in "force" mode it starts
@@ -406,6 +396,9 @@ function main() {
     var saved = readNow();
     probeReport("lark-model-saved", JSON.stringify({
       len: saved.length, text: saved.slice(0, 60), blocks: blocks(),
+      // both spaces, side by side: driver-read vs innerText. A difference here is the whole
+      // reason a run can look "off by one" while the driver is fine.
+      innerLen: inner().length, innerHead: inner().slice(0, 40), driverHead: readNow().slice(0, 40),
     }));
     // The question this run answers: the driver no longer computes a range from flat offsets,
     // it asks the host for a position at each endpoint and lets the host build the range. So
