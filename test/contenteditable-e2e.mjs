@@ -434,10 +434,35 @@ const DRIVER_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// ---- a host that clears its composer WITHOUT an event (2026-12-11) -----------
+//
+// The framework shape: React (or any controlled model) empties the editor node when the
+// message is sent, and fires no `input` at all — while our buffer still holds the message.
+// What must never happen next is us writing that buffer back on the strength of a click or a
+// focus. The real report: send a message, click out of the window, click back, and the
+// previous message reappears in the composer.
+const ADOPT_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}
+button{margin-top:12px}</style>
+<div id="editor" contenteditable="true">alpha beta gamma<br>delta</div>
+<button id="other">elsewhere</button>
+<script type="module">
+  const editor = document.getElementById("editor");
+  const { attach } = await import("/src/entry.js");
+  window.handle = attach(editor, { editorUrl: "" });
+  window.editor = editor;
+  window.flat = () => [...editor.childNodes].map((n) =>
+    n.nodeType === 3 ? n.data : n.tagName === "BR" ? "\\n" : n.textContent).join("");
+  // No input event, no beforeinput, no timer: exactly what a re-render does.
+  window.silentClear = () => { editor.textContent = ""; return window.flat(); };
+  window.ready = true;
+</script>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/adopt"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -449,7 +474,8 @@ function serve() {
         : url === "/silent-reflow" ? SILENT_REFLOW_HOST
         : url === "/blocks" ? BLOCK_HOST
         : url === "/reattach" ? REATTACH_HOST
-        : url === "/driver" ? DRIVER_HOST : PAGE);
+        : url === "/driver" ? DRIVER_HOST
+        : url === "/adopt" ? ADOPT_HOST : PAGE);
       return;
     }
     const file = path.join(ROOT, url);
@@ -1166,6 +1192,52 @@ async function main() {
       check("...and the status line says the host refused it",
         await evaluate(rPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
       try { rPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- a silent host clear must not be undone by a click or a focus ---------
+    {
+      const aPage = await openPage(chromePort, `http://127.0.0.1:${port}/adopt`);
+      await waitFor(aPage, "!!window.ready", 10000);
+      await evaluate(aPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      const box = await evaluate(aPage, `(() => {
+        const r = document.getElementById("editor").getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+
+      // OUT of focus and back: the document is the truth on entry.
+      await evaluate(aPage, "window.silentClear()");
+      await sleep(60);
+      check("a silent clear changes the document, not the buffer",
+        await evaluate(aPage, "window.handle.engine.hostText"), "alpha beta gamma\ndelta");
+      await evaluate(aPage, `document.getElementById("other").focus()`);
+      await sleep(80);
+      await evaluate(aPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("coming back into the field adopts the document",
+        await evaluate(aPage, "window.handle.engine.hostText"), "");
+      check("...and the cleared text is NOT written back", await evaluate(aPage, "window.flat()"), "");
+
+      // The click shape, and the NORMAL mode is the point: the field is in NORMAL (Escape,
+      // or the blur that fed one), the host clears silently, and the click is the only event
+      // left. This is the reported sequence — and the click used to write the buffer back.
+      await typeKeys(aPage, "second message");
+      await sleep(150);
+      await typeKeys(aPage, "<Escape>");
+      await sleep(150);
+      check("the field is in NORMAL before the click",
+        await evaluate(aPage, "window.handle.engine.mode"), "NORMAL");
+      await evaluate(aPage, "window.silentClear()");
+      await sleep(60);
+      await aPage.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
+      await aPage.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
+      await sleep(250);
+      check("a click after a silent clear does not restore the text", await evaluate(aPage, "window.flat()"), "");
+      check("...and the buffer agrees with the document",
+        await evaluate(aPage, "window.handle.engine.hostText"), "");
+      check("...still in NORMAL, the branch that used to write",
+        await evaluate(aPage, "window.handle.engine.mode"), "NORMAL");
+      try { aPage.close(); } catch { /* ignore */ }
     }
 
   } finally {

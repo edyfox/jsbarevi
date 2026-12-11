@@ -256,6 +256,27 @@ export class ContenteditableAdapter {
     this.syncFromHost();
   }
 
+  /**
+   * Take the document's text when it has diverged from the buffer. NEVER writes.
+   *
+   * Called where the document is the authority and this adapter has no edit of its own to
+   * apply: entering the field, and a click. A host can clear or rewrite its composer without
+   * firing `input` at all — a framework re-render does exactly that — leaving the buffer
+   * holding text the document no longer has. Anything that then compares the two and writes
+   * the difference puts that text back: measured 2026-12-11, send a message, click out of
+   * the window, click back, and the previous message reappeared (the click was the writer,
+   * through `_commit`).
+   */
+  _adoptDocument() {
+    if (this._destroyed || this._draining || this._typing || this.engine.prompt) return;
+    const text = this.driver.read(this.el);
+    if (text === this.engine.hostText) return;
+    const at = this.driver.cursor(this.el);
+    this.engine.applyHostEdit(fromField(text), Number.isFinite(at) ? at : 0);
+    this._lastText = this.engine.hostText;
+    traceState("adopt-document", { domLen: text.length, bufLen: this.engine.hostText.length });
+  }
+
   syncFromHost(options = {}) {
     const before = this.engine.hostText;
     const text = this.driver.read(this.el);
@@ -578,7 +599,12 @@ export class ContenteditableAdapter {
         }
         this.engine.setCursorFromHost(sel.focus);
       }
-      this._commit();
+      // A CLICK IS NOT AN EDIT (2026-12-11). This used to `_commit()`, which writes the
+      // engine's buffer into the document — so a click after the host had cleared its
+      // composer put the previous message back. Adopt instead, and only re-project.
+      this._adoptDocument();
+      this._project();
+      this._updateCaret();
       this._emitMode();
     }, 0);
   }
@@ -628,6 +654,10 @@ export class ContenteditableAdapter {
     const remembered = this._returnMode;
     this._returnMode = null;
     applyReturnedMode(this.engine, remembered);
+    // Coming back into the field: whatever the document says now is the truth. This is the
+    // other half of the 2026-12-11 resurrection: the blur left the buffer holding a message
+    // the host had already cleared, and the next write put it back.
+    this._adoptDocument();
     this._emitMode();
   }
 

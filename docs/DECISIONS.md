@@ -868,3 +868,58 @@ Not covered, deliberately:
 Evidence for the split (measured 2026-12-11, `docs/LAYERS.md`): since 2026-11-25 the engine
 took 1 commit (+13 lines, a Backspace bug) while the host bridge took 18 — the boundary the
 refactor draws is the one the churn already follows.
+
+## A click is not an edit, and a silent clear is the document's truth (2026-12-11, 0.8.1)
+
+Found by Edward in the OpenCode composer and reproduced twice: **send a message, click outside
+the window, click back, and the previous message reappears in the empty composer.** Bisected by
+turning the extension off for the site — it does not happen then, so it was ours.
+
+The mechanism, three steps, each of them ordinary:
+
+1. **The host clears its composer without an event.** A framework emptying its own node fires
+   no `input`, and nothing else we listen to says "the document just changed". Our buffer keeps
+   the message; `_lastText` agrees; nothing is wrong yet.
+2. **Leaving the field by leaving the WINDOW does not restore INSERT.** `_onBlur` feeds `Esc`
+   (a blur is a blur), and `_returnMode` is only restored for a deliberate pointer press inside
+   the page — an OS-level window blur is not one. So the field comes back in NORMAL, which is
+   what the reporter's own inspector showed: `data-jsbarevi-mode="NORMAL"` on an empty composer.
+3. **The click wrote the buffer back.** `_onMouseUp` ended in `this._commit()` — a real write
+   path — and `_commitBody` diffs the buffer against the document and re-creates whatever is
+   missing. On a click it is missing the entire message, so the message came back (and, with a
+   remembered snapshot, with its markup).
+
+Clicking out *inside the page* instead (a button, another field) sets `_returnMode`, restores
+INSERT, and the INSERT branch of the same handler adopts the document — which is why the bug
+looked intermittent and why "send fast enough" changed the odds: it only needs the field to be
+in NORMAL when the click lands.
+
+**Two rules, both asserted:**
+
+1. **A click never writes.** `_onMouseUp` now adopts the document if the buffer disagrees, then
+   re-projects the caret. Nothing in the handler changes text — dragging sets a selection,
+   a plain click moves the cursor — so there was never an edit for it to apply.
+2. **On entry, the document is the truth.** `_onFocus` adopts (`_adoptDocument()`), so the
+   stale-buffer half is cleared even when the first event after the host's clear is focus rather
+   than a click. It never writes, and it is a no-op whenever the two agree.
+
+Captured in the live app before the fix (opencode.yuhaowen.com in Chrome, Store build
+`0.7.1+db93e83`, composer in NORMAL, DOM cleared with no event, then a real click), from
+`data-jsbarevi-trace`:
+
+```
+diff       {"snaps":1,"nextLen":42,"prevLen":0,"nextBlocks":1,"prevBlocks":1,"htmlLen":0}
+diff-range {"from":0,"to":0,"del":0,"ins":"\"previous message that should not come b","prevLen":0,"nextLen":42}
+```
+
+`prevLen: 0` is the emptied document, `nextLen: 42` the message still in the buffer, and the
+insert is that message — written by the click, not by the host.
+
+Evidence that the tests are not vacuous: reverting both rules makes them fail with the real
+artifact — `"econd messagelpha beta gammadelta"`, the new text and the resurrected buffer
+merged by the diff — and passing keeps the composer empty in both shapes (focus back, and a
+real CDP click).
+
+Not addressed here, deliberately: the host's silent clear itself. Making a framework fire
+`input` is out of our reach, and adopting on entry is the robust answer — we react to the
+document we actually have instead of demanding a notification it never promised.
