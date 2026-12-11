@@ -66,7 +66,7 @@ async function main() {
   fs.mkdirSync(OUT, { recursive: true });
 
   const banner = `/* jsbarevi ${versionName} — built ${new Date().toISOString()}\n`
-    + ` * one classic script: the engine (src/) bundled for a content script.\n`
+    + ` * one bundled classic script: esbuild output, no module loader, no runtime resolution.\n`
     + ` * source: https://github.com/edyfox/jsbarevi — MIT */`;
 
   // ONE ENGINE PER DOCUMENT.
@@ -138,7 +138,25 @@ async function main() {
     logLevel: "warning",
   });
 
-  for (const file of ["popup.html", "popup.css", "popup.js"]) {
+  // The popup is a classic script too, but it is a real entry point with an import of
+  // its own (the deny-list matcher, which must be the SAME code the content script
+  // gates on). Copied verbatim it would need a second copy of that syntax, so it is
+  // bundled like the others — an IIFE, so popup.html still loads it with a plain
+  // `<script src>`.
+  await esbuild.build({
+    entryPoints: [path.join(EXT, "popup.js")],
+    outfile: path.join(OUT, "popup.js"),
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: ["chrome110"],
+    charset: "utf8",
+    legalComments: "none",
+    banner: { js: banner },
+    logLevel: "warning",
+  });
+
+  for (const file of ["popup.html", "popup.css"]) {
     fs.copyFileSync(path.join(EXT, file), path.join(OUT, file));
   }
   fs.cpSync(path.join(EXT, "icons"), path.join(OUT, "icons"), { recursive: true });
@@ -161,8 +179,13 @@ async function main() {
 
   // A classic script has no import statements. If a refactor reintroduces one, the
   // extension dies at load with a syntax error on someone else's machine — fail here.
+  // The popup is loaded by popup.html with a plain `<script src>`, so it is held to
+  // the same rule.
+  for (const name of ["content.js", "popup.js"]) {
+    const text = fs.readFileSync(path.join(OUT, name), "utf8");
+    if (/^\s*(import|export)\s/m.test(text)) fail(`${name} contains module syntax; it must be a classic script`);
+  }
   const content = fs.readFileSync(path.join(OUT, "content.js"), "utf8");
-  if (/^\s*(import|export)\s/m.test(content)) fail("content.js contains module syntax; it must be a classic script");
 
   // A hard-coded semver in the artifact is how `:version` printed `0.1.0+<commit>` on
   // every build up to 0.6.0. The prefix must come from package.json; if a literal

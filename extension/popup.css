@@ -102,7 +102,48 @@ button {
 button.primary { background: #3c4d1d; border-color: #4e6526; color: #d7f0a8; }
 button:active { transform: translateY(1px); }
 .keys-title { font-weight: 600; margin-bottom: 4px; }
-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.count { color: var(--dim); font-weight: 400; }
+.patterns {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 104px;
+  overflow-y: auto;
+}
+.patterns:empty { display: none; }
+.patterns li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #0d0f12;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 3px 2px 6px;
+}
+.patterns li code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  padding: 0;
+}
+.patterns li.hit { border-color: #4e6526; }
+.patterns li.hit code { color: var(--warn); }
+.patterns .drop {
+  background: none;
+  border: 0;
+  color: var(--dim);
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+.patterns .drop:hover { color: var(--warn); }
+#pattern-hint.hit { color: var(--accent); }table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
 td { padding: 1px 0; vertical-align: top; }
 td:nth-child(2n) { color: var(--dim); padding-right: 6px; }
 footer { color: var(--dim); font-size: 10.5px; padding-top: 6px; }

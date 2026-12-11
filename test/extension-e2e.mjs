@@ -14,7 +14,8 @@
 // What it proves that the other suites cannot:
 //   * the bundle is a CLASSIC script and loads as a content script
 //   * the manifest's content_scripts / permissions are actually sufficient
-//   * settings gate attachment (master switch, per-site disable)
+//   * settings gate attachment (master switch, per-site disable, deny list)
+//   * the popup bundle runs, and its deny-list writes reach storage
 //   * `:e` works through the service-worker transport (no CORS patch anywhere)
 //   * `:version` reports the build the package was made from
 
@@ -204,12 +205,14 @@ async function main() {
   });
   let page;
   let worker;
+  let extId;
   try {
     page = await openPage(chromePort, `http://127.0.0.1:${port}/fixture`);
     await waitFor(page, "!!document.getElementById('field')", 8000);
 
     const found = await extensionWorker(chromePort);
     worker = found.session;
+    extId = new URL(found.target.url).host;
     checkMatch("service worker is the packaged background.js", found.target.url, /^chrome-extension:\/\/[a-p]{32}\/background\.js$/);
     check("the packaged manifest is the one running", await evaluate(worker, "chrome.runtime.getManifest().version"), version.version);
     check("the worker has the storage permission", await evaluate(worker, "typeof chrome.storage.local.get"), "function");
@@ -447,14 +450,67 @@ async function main() {
     await goto(page, port, "disabled");
     check("a site that is off does not attach", await focusAndAttach(page, "field"), false);
 
+    // ---- deny list: the 0.7.1 key, then wildcards --------------------------
+    // `disabledHosts` is what 0.7.1 wrote; an upgrade must keep honouring it.
+    await setSettings(worker, { disabledHosts: ["127.0.0.1"], disabledSites: [] });
+    await goto(page, port, "deny-legacy");
+    check("the 0.7.1 key still excludes a host", await focusAndAttach(page, "field"), false);
+
+    await setSettings(worker, { disabledHosts: [], disabledSites: ["127.0.0.*"] });
+    await goto(page, port, "deny-wildcard");
+    check("a wildcard host entry excludes the page", await focusAndAttach(page, "field"), false);
+
+    await setSettings(worker, { disabledSites: ["127.0.0.5"] });
+    await goto(page, port, "deny-anchored");
+    check("an entry that is not this host does not exclude it", await focusAndAttach(page, "field"), true);
+
+    await setSettings(worker, { disabledSites: [`http://127.0.0.1:${port}/fixture*`] });
+    await goto(page, port, "deny-url");
+    check("a URL entry excludes the page it names", await focusAndAttach(page, "field"), false);
+
+    await setSettings(worker, { disabledSites: [`http://127.0.0.1:${port}/somewhere-else*`] });
+    await goto(page, port, "deny-url-miss");
+    check("a URL entry for another path leaves this one alone", await focusAndAttach(page, "field"), true);
+
     // ---- master switch ----------------------------------------------------
-    await setSettings(worker, { disabledHosts: [], enabled: false });
+    await setSettings(worker, { disabledHosts: [], disabledSites: [], enabled: false });
     await goto(page, port, "master-off");
     check("the master switch stops everything", await focusAndAttach(page, "field"), false);
 
-    await setSettings(worker, { enabled: true, disabledHosts: [] });
+    await setSettings(worker, { enabled: true, disabledHosts: [], disabledSites: [] });
     await goto(page, port, "back-on");
     check("and turning it back on re-attaches", await focusAndAttach(page, "field"), true);
+
+    // ---- the popup --------------------------------------------------------
+    // The popup is its own esbuild entry now (it shares the deny-list parser with the
+    // content script), and nothing else loads it. What is worth pinning is that the
+    // packaged file runs at all and that a write from the UI lands in storage with the
+    // 0.7.1 key emptied — the two ways a shared-parser/migration change goes wrong.
+    await setSettings(worker, { enabled: true, disabledHosts: ["legacy.test"], disabledSites: ["*.example.com"] });
+    const popup = await openPage(chromePort, `chrome-extension://${extId}/popup.html`);
+    await waitFor(popup, "!!document.getElementById('patterns')", 8000);
+    await sleep(300);
+    check("the popup loads and lists both spellings of the deny list",
+      await evaluate(popup, "[...document.querySelectorAll('#patterns li code')].map((e) => e.textContent)"),
+      ["*.example.com", "legacy.test"]);
+    check("...after folding the 0.7.1 key into the list",
+      await evaluate(worker, "chrome.storage.local.get('disabledHosts').then((s) => s.disabledHosts.length)"), 0);
+    await evaluate(popup, `(() => {
+      const el = document.getElementById('pattern');
+      el.value = "added.test";
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('add').click();
+    })()`);
+    await sleep(300);
+    check("adding from the popup reaches storage",
+      await evaluate(worker, "chrome.storage.local.get('disabledSites').then((s) => s.disabledSites.join(','))"),
+      "*.example.com,legacy.test,added.test");
+    await evaluate(popup, "document.querySelector('#patterns li .drop').click()");
+    await sleep(300);
+    check("removing from the popup reaches storage",
+      await evaluate(worker, "chrome.storage.local.get('disabledSites').then((s) => s.disabledSites.join(','))"),
+      "legacy.test,added.test");
+    popup.close();
   } finally {
     try { page?.close(); } catch { /* ignore */ }
     try { worker?.close(); } catch { /* ignore */ }

@@ -2,7 +2,7 @@
 // browser (or in an Electron host that loads this extension).
 //
 // Two jobs, and nothing else:
-//   1. decide WHETHER and WHEN the engine attaches (settings, per-site opt-out,
+//   1. decide WHETHER and WHEN the engine attaches (settings, the deny list,
 //      what counts as a text field)
 //   2. supply the one thing a page cannot: a `:e` transport that is not subject to
 //      CORS, by routing the request through the service worker (which holds the
@@ -17,9 +17,13 @@
 import { attach } from "../../src/entry.js";
 import { HttpEditorSession } from "../../src/adapters/editor-session.js";
 import { pageTheme, refreshTheme } from "../../src/adapters/theme.js";
+import { isExcluded, sitePatterns } from "./sites.js";
 
 const DEFAULTS = {
   enabled: true,
+  // The deny list. `disabledHosts` is the 0.7.1 spelling of the same thing and stays
+  // in the defaults so an upgrade keeps the exclusions someone already has.
+  disabledSites: [],
   disabledHosts: [],
   editorUrl: "http://127.0.0.1:31416/",
   // "insert" | "normal" — what a freshly attached field starts in. INSERT because a
@@ -121,14 +125,24 @@ function isEligible(el) {
   return true;
 }
 
-function hostDisabled() {
-  const hosts = settings.disabledHosts || [];
-  const host = location.hostname;
-  return hosts.includes(host) || (!!location.host && hosts.includes(location.host));
+/**
+ * Is this page on the deny list?
+ *
+ * The list is patterns, not hostnames (`sites.js` owns the syntax): a bare host covers
+ * that host, anything with a "/" covers URLs. `disabledHosts` is read as well, so an
+ * entry from 0.7.1 keeps working.
+ *
+ * Scope note: this is the FRAME's own URL. A cross-origin iframe inside an excluded
+ * page is a different document with its own `location`, and it keeps the editor — the
+ * same shape `disabledHosts` always had, and the safe direction: excluding a page must
+ * not silently disable the editor in an embedded editor on some other site.
+ */
+function siteDisabled() {
+  return isExcluded(sitePatterns(settings), location);
 }
 
 function shouldAttach() {
-  return !suspended && !!settings.enabled && !hostDisabled();
+  return !suspended && !!settings.enabled && !siteDisabled();
 }
 
 /**
@@ -582,6 +596,7 @@ globalThis.chrome?.runtime?.onMessage?.addListener?.((msg, _sender, respond) => 
   if (msg?.type !== "jsbarevi:hello") return;
   respond({
     host: location.hostname,
+    href: location.href,
     authority: location.host,
     attached: active.size,
     enabled: shouldAttach(),

@@ -339,10 +339,10 @@ things about editing it:
 
 ## Settings
 
-`chrome.storage.local`, three keys — nothing else is stored anywhere:
+`chrome.storage.local`, four keys — nothing else is stored anywhere:
 
 ```js
-{ enabled: true, disabledHosts: [], editorUrl: "http://127.0.0.1:31416/", startMode: "insert" }
+{ enabled: true, disabledSites: [], disabledHosts: [], editorUrl: "http://127.0.0.1:31416/", startMode: "insert" }
 ```
 
 `startMode` answers "what does a field I just focused do?":
@@ -355,9 +355,40 @@ things about editing it:
 The adapters' own default stays `normal` (a host that attaches them directly is opting
 into vi); the *extension* passes `insert`. Same knob Input Vim calls `startMode`.
 
-A change applies immediately to the *switches* (enabled → detach everything,
-per-host → detach). `editorUrl` applies to the next attachment, because the transport
-is built per adapter — the endpoint belongs to the session, not to the keystroke.
+A change applies immediately to the *switches* (enabled → detach everything, deny list
+→ detach everything it now covers). `editorUrl` applies to the next attachment, because
+the transport is built per adapter — the endpoint belongs to the session, not to the
+keystroke.
+
+### The deny list (`disabledSites`)
+
+One list of patterns that say "leave this page alone". `*` is the only wildcard and it
+matches any run of characters, `/` included; every entry is anchored at both ends. What
+an entry is matched against is decided by the entry itself, so there is no mode to pick:
+
+| entry | means |
+|---|---|
+| `mail.google.com` | that host, any path, any scheme |
+| `*.example.com` | every subdomain (the apex needs its own entry — a wildcard glob is not a DNS wildcard) |
+| `127.0.0.1:8080` | that host **and** port |
+| `example.com/admin/*` | URLs on that host under `/admin/` |
+| `https://example.com/admin/*` | the same, scheme included |
+| `*://example.com/*` | explicit scheme wildcard |
+
+`?` is **not** a wildcard: it is a legal URL character, so `example.com/a?b` stays
+literal. Anchoring is deliberate — `example.com` must not cover `example.com.evil.test`,
+and `example.com/admin/*` must not cover `/administrator`. The cost is that a URL entry
+has to name its host (`/admin/*` matches nothing), which is why the popup tells you, per
+entry, whether it matches the page you are on.
+
+`disabledHosts` is the 0.7.1 spelling of the same thing. Its entries were exact
+hostnames, which are valid bare-host patterns, so it is **read** by the content script
+forever and folded into `disabledSites` the first time the popup writes anything (it
+writes the old key back empty, so a removed entry cannot reappear).
+
+Scope: the deny list is tested against the **frame's own URL**. An iframe on an excluded
+page is a different document and keeps the editor — the safe direction, since otherwise
+excluding a page would silently disable the editor inside an embedded editor elsewhere.
 
 ## Installing it
 

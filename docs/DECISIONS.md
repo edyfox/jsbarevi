@@ -751,3 +751,67 @@ Two rules, and the second one generalises:
 Evidence: `_local` beacons 2026-11-24 15:37 (Lark, in-page trace), and the `model` /
 `reverting` fixtures in `test/contenteditable-e2e.mjs` — the model fixture fails against
 the old ranged delete (`tes` resurrects), which is the regression this guards.
+
+## The deny list is a glob, anchored, and the entry decides what it matches (2026-12-11)
+
+Asked for as "a wildcard-supported deny list — Vrome has one, Input Vim has one". Both do,
+and they disagree on the mechanism: **Vrome compiles every entry in `disablesites` as a
+regular expression** and tests it against the whole href, comma-separated; **Input Vim globs
+`*` against the whole URL**, one per line, anchored at both ends. So "the same idea" is the
+list, not the syntax, and the syntax had to be chosen.
+
+**Decision: glob, anchoring both ends, and the shape of the entry decides its target.**
+
+| entry | target |
+|---|---|
+| no `/` | the HOST (`hostname` and `host`, so a port is spellable) |
+| any `/` | the URL (full href, and the href with its scheme stripped) |
+
+Why this over Vrome's regex:
+
+- A regex in a deny list is a footgun in the ordinary case. `example.com` as a regex matches
+  `example.com.evil.test`, and the person who typed it has no way to know. Regex is also a
+  thing most users cannot read back and check.
+- Anchoring is what makes a bare host mean the host. `example.com` covers that site, not every
+  host that mentions it.
+- One list, two targets, no mode switch: `*.example.com` and `example.com/admin/*` sit next to
+  each other and each does the obvious thing. The scheme is optional, because typing `https://`
+  when you mean "the site" is noise — `example.com/admin/*` and `https://example.com/admin/*`
+  are the same entry.
+- `*` is the only wildcard. `?` stays literal: it is a legal URL character, so a wildcard
+  meaning for it would corrupt every query string someone pastes in.
+
+Rejected alternatives:
+
+- **Unanchored or prefix matching.** `example.com/admin` would cover `/administrator`, and
+  `google` would cover `google.com` — a deny entry that silently covers more than it says is
+  the failure that costs trust. The cost of anchoring is that a URL entry must name its host;
+  the popup answers that by telling you, per entry, whether it matches the page you are on.
+- **Subdomain folding** (`example.com` covering `mail.example.com`). It reads as "one site" but
+  behaves as a tree, so nobody can tell from the list what is excluded. Write
+  `*.example.com`; note that a glob is not a DNS wildcard, so the apex needs its own entry.
+- **Regex entries (`re:…`).** Cheap to add and we skipped it: it is a second syntax to test and
+  document, and nothing has asked for it yet. If it ever is, it arrives with the same anchored
+  contract, not as an escape from it.
+
+**Migration is a read, not a rewrite.** `disabledHosts` (0.7.1) was a list of exact hostnames,
+which are valid bare-host patterns here, so the content script reads both keys forever and the
+popup folds the old one into `disabledSites` on its first write — writing the old key back
+**empty**, because a legacy entry left in place would reappear after the user removed it.
+
+**Scope is the frame's own URL.** A cross-origin iframe inside an excluded page is a different
+document with its own `location` and keeps the editor. That is the same shape `disabledHosts`
+always had, and the safe direction: the alternative (matching ancestor origins too) would let
+one exclusion silently disable the editor inside an embedded editor on a *different* site.
+
+Where it lives: `extension/src/sites.js` (the syntax and the matcher, no DOM), gated in
+`extension/src/content.js` (`siteDisabled()`), edited in `extension/popup.js`. The popup is now
+an esbuild entry point too — it shares this parser, and a second copy of the syntax is exactly
+the drift this repo has paid for elsewhere. Asserted by `test/sites.mjs` (49 cases: anchoring,
+both targets, literal metacharacters, the legacy key) and by the deny-list cases in
+`test/extension-e2e.mjs` (a wildcard host, a non-matching entry, a URL entry that hits and one
+that misses).
+
+Note against "Non-goals, permanently → *a settings popup*": that non-goal is about the engine
+(`:set` is the settings). A per-page deny list cannot be typed into a page you are not attached
+to, so it has to be edited from the extension's own surface — the popup that already exists.
