@@ -490,6 +490,8 @@ async function main() {
     const popup = await openPage(chromePort, `chrome-extension://${extId}/popup.html`);
     await waitFor(popup, "!!document.getElementById('patterns')", 8000);
     await sleep(300);
+    check("the list is labelled as URLs, because an entry can be one page",
+      await evaluate(popup, `document.querySelector("#excluded label").textContent.trim().startsWith("Excluded URLs")`), true);
     check("the popup loads and lists both spellings of the deny list",
       await evaluate(popup, "[...document.querySelectorAll('#patterns li code')].map((e) => e.textContent)"),
       ["*.example.com", "legacy.test"]);

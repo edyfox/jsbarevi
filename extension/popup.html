@@ -42,14 +42,18 @@
 </section>
 
 <section class="stack" id="excluded">
-  <label for="pattern">Excluded sites <span id="pattern-count" class="count"></span></label>
+  <label for="pattern">Excluded URLs <span id="pattern-count" class="count"></span></label>
   <ul id="patterns" class="patterns"></ul>
   <div class="inline">
-    <input id="pattern" type="text" spellcheck="false" autocomplete="off" placeholder="*.example.com">
+    <input id="pattern" type="text" spellcheck="false" autocomplete="off" placeholder="example.com/admin/*">
     <button id="add" class="primary">Add</button>
   </div>
   <div class="hint" id="pattern-hint"></div>
-  <div class="hint" id="no-patterns">Nothing excluded. <code>*</code> matches any run of characters; an entry with <code>/</code> matches the URL, otherwise the host.</div>
+  <div class="hint" id="no-patterns">
+    Nothing excluded. A bare host (<code>mail.google.com</code>) covers that whole site; anything
+    with a <code>/</code> covers only the URLs it matches, so <code>shop.test/cart/*</code> leaves
+    the rest of the shop alone. <code>*</code> matches any run of characters.
+  </div>
 </section>
 
 <section class="row">
