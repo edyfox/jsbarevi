@@ -848,23 +848,25 @@ export function larkModelMap(node) {
   } catch { lineAttrs = "threw"; }
 
   return {
-    zoneCount: zoneIds.length,
-    zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),
-    cands,
-    zoneId: zone ? String(zone.zoneId).slice(0, 8) : null,
-    zoneFrom: zone ? zone.from : null,
-    containerOk,
-    rawLen: raw === null ? null : raw.length,
-    raw: raw === null ? null : JSON.stringify(raw).slice(0, 80),
-    domLen: domText === null ? null : domText.length,
-    dom: domText === null ? null : JSON.stringify(domText).slice(0, 80),
+    // The fields that answer a question FIRST, because the payload slices this JSON and the last
+    // keys are the ones that get cut. The structural discovery is the whole point of the run.
+    structural,
+    lineAttrs,
     agree: ruler.model,
     markers: ruler.table ? ruler.table.markers : 0,
     nodeLive: nodeLive(node),
     blind: ruler.blind === true,
-    modelVisible: JSON.stringify(ruler.text).slice(0, 80),
-    structural,
-    lineAttrs,
+    zoneId: zone ? String(zone.zoneId).slice(0, 8) : null,
+    zoneFrom: zone ? zone.from : null,
+    zoneCount: zoneIds.length,
+    cands,
+    rawLen: raw === null ? null : raw.length,
+    raw: raw === null ? null : JSON.stringify(raw).slice(0, 60),
+    domLen: domText === null ? null : domText.length,
+    dom: domText === null ? null : JSON.stringify(domText).slice(0, 60),
+    modelVisible: JSON.stringify(ruler.text).slice(0, 60),
+    containerOk,
+    zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),
     lines: lines.slice(0, 3),
     sel,
   };

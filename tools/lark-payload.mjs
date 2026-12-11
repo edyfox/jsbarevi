@@ -124,7 +124,7 @@ function gate(cfg) {
       setTimeout(function () {
         try {
           var map = globalThis.jsbareviHostModel ? globalThis.jsbareviHostModel(el) : null;
-          report("lark-model-map", JSON.stringify(map).slice(0, 1200));
+          report("lark-model-map", JSON.stringify(map).slice(0, 1700));
         } catch (e) { report("lark-model-map", "threw: " + String(e && e.message || e)); }
       }, 400);
     }
