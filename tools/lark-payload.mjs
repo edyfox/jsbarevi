@@ -36,6 +36,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { bundleContentScripts } from "./bundle-content.mjs";
+import { harnessVersion, engineVersion, readPackage as readHarnessPackage } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "lark-payload.js");
@@ -135,11 +136,18 @@ function gate(cfg) {
 
 function main() {
   const cfg = config();
-  const { content, blocker } = bundleContentScripts();
+  const { content, blocker, build } = bundleContentScripts();
 
-  const payload = `;(function () {
+  const cfgPkg = readHarnessPackage(ROOT);
+  const larkStamp = `${harnessVersion(cfgPkg, "lark")}+${(build && build.stamp) || "unknown"}`;
+  const payload = `/* jsbarevi lark ${larkStamp} (engine ${engineVersion(cfgPkg)}) - Lark harness */
+;(function () {
   if (globalThis.__larkVimInjected) return;
   globalThis.__larkVimInjected = true;
+  // This payload IS the Lark harness: name it and give it its own number, so :version and the status
+  // line report the harness the user is running rather than the extension bundle inside it. A change
+  // to this harness bumps harnesses.lark only - the Chrome Web Store version never moves for it.
+  globalThis.jsbareviHarness = { name: "lark", version: ${JSON.stringify(harnessVersion(cfgPkg, "lark"))}, engine: ${JSON.stringify(engineVersion(cfgPkg))} };
 
   var BEACON = ${JSON.stringify(BEACON)};
   var report = function (src, detail) {

@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { harnessVersion } from "./harness-version.mjs";
 
 const ID = "kjkagomcgiagbieohmbapadgjojcpmea";
 const UPDATE_URL = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140&acceptformat=crx2,crx3&x=id%3D${ID}%26uc`;
@@ -61,13 +62,13 @@ const build = buildRaw ? JSON.parse(buildRaw.toString("utf8")) : null;
 
 fs.rmSync(tmpZip, { force: true });
 const sha = crypto.createHash("sha256").update(crx).digest("hex");
-const same = manifest.version === pkg.version;
+const same = manifest.version === harnessVersion(pkg, "extension");
 
 console.log(`\nlive on the Chrome Web Store (as Google serves it)`);
 console.log(`  version      ${manifest.version}`);
 console.log(`  version_name ${manifest.version_name || "(none)"}`);
 if (build) console.log(`  build.json   ${build.version_name} · stamp ${build.stamp}`);
 console.log(`  crx          ${crx.length} B · sha256 ${sha}`);
-console.log(`\n  local package.json ${pkg.version} → ${same ? "\x1b[32mmatches the live build\x1b[0m" : "\x1b[33mdiffers (local is ahead — expected between releases)\x1b[0m"}\n`);
+console.log(`\n  local package.json ${harnessVersion(pkg, "extension")} → ${same ? "\x1b[32mmatches the live build\x1b[0m" : "\x1b[33mdiffers (local is ahead — expected between releases)\x1b[0m"}\n`);
 
 process.exit(0);

@@ -1704,3 +1704,49 @@ back to the view.
 
 Tests: 205 pass / 0 fail, encoding the policy (a model host with no addressable model refuses; a
 stale model refuses instead of writing through the view; `o` is never completed as text).
+
+## Version numbers are per artefact: the engine's, the extension harness's, Lark's (2026-12-12)
+
+One number for everything was wrong in a specific, expensive way: a change to a harness for ONE app
+(Lark) forced a new Chrome Web Store version, so the extension's public number moved for code the
+extension does not contain. Nobody could say what "0.13.0" referred to.
+
+Three numbers, each with one owner:
+
+| number | where | bumps when |
+|---|---|---|
+| **engine** | `package.json` `version` | `src/engine/` changes |
+| **extension harness** | `harnesses.extension` | input box, textarea, or the no-model contenteditable changes. **This is the number Chrome sees** |
+| **Lark harness** | `harnesses.lark` | the Lark driver/payload changes. Never moves the extension's number |
+
+`node tools/bump-harness.mjs <engine|extension|lark> <patch|minor|major|X.Y.Z>` (or
+`npm run bump:lark -- minor`) bumps exactly one and prints the other two, so the wrong bump is
+visible immediately.
+
+**Where the numbers stand, traced rather than guessed:**
+
+- **engine = 0.6.25.** The last nontrivial engine edit is `01d582f` (2026-11-30, "Normal-mode
+  Backspace moves left; it no longer deletes"); the version in force at that commit was 0.6.25.
+  `src/engine/` has had no commit since. Every number after that (0.7.x, 0.8.x, 0.9-0.13) was
+  released for harness work, which is exactly the confusion this split removes.
+- **extension = 0.8.9.** Behaviour has not changed since `3404194` (0.8.9). Six commits since then
+  touched extension-harness *files*, and every one of them is inert for the default driver: the
+  `entry.js` diff is an added `export`, and each `contenteditable.js` change sits behind
+  `driver.modelOnly?.()` / `driver.lineOpenBlocked?.()`, which do not exist on a DOM host. A file
+  being touched is not the harness changing; the version tracks the harness.
+- **lark = 0.13.0.** Its own line starts here, at the number the shared counter had reached.
+
+The Chrome Web Store still takes ONE version, and it is the extension harness's: the manifest is
+built from `harnesses.extension` (`0.8.9`), which is above the published 0.7.1. Everything internal
+is shown where it belongs — `:version` prints
+`jsbarevi <harness> <harnessVersion>+<stamp> (engine <engineVersion>)`, and each artifact's banner
+carries the same line so an installed file can be identified with one grep:
+
+```
+grep -ao "jsbarevi extension [0-9.]*+[a-f0-9]*"   # the extension bundle
+grep -ao "jsbarevi lark [0-9.]*+[a-f0-9]*"        # the Lark payload inside the asar
+```
+
+A page-world payload declares its own identity (`globalThis.jsbareviHarness = {name, version,
+engine}`) before the shared bundle loads; that is the only thing the shared code reads, and it is
+what makes one bundle report the right harness in a host that is not the extension.

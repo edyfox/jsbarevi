@@ -161,8 +161,25 @@ function makeUi(el) {
 // literal here: a hard-coded prefix printed `0.1.0+<commit>` on every release up to
 // 0.6.0, so a current build labelled itself as a stale one — the exact confusion this
 // string exists to remove.
-import { BUILD as STAMP, VERSION } from "./build-info.js";
-export const BUILD = `${VERSION}+${STAMP}`;
+import { BUILD as STAMP, VERSION as ENGINE_BUILT, HARNESS_VERSION as BUNDLE_VERSION } from "./build-info.js";
+
+// WHICH HARNESS AM I, AND WHICH NUMBER IS MINE?
+//
+// The bundled content script is always the EXTENSION harness (input box, textarea, no-model
+// contenteditable). A page-world payload for one app declares its own identity before it loads us -
+// `globalThis.jsbareviHarness = {name, version, engine}` - and that is what :version reports and what
+// the status line shows, because that is the harness the user is actually running.
+//
+// One number per artefact, and the engine's number is not the artefact's: a change to the Lark
+// harness must never move the Chrome Web Store version. The store sees ONE version (the extension
+// harness's, in the manifest); everything internal is shown by :version.
+const harnessDeclared = (() => { try { return globalThis.jsbareviHarness || null; } catch { return null; } })();
+export const HARNESS = (harnessDeclared && harnessDeclared.name) || "extension";
+export const HARNESS_VERSION = (harnessDeclared && harnessDeclared.version) || BUNDLE_VERSION;
+export const ENGINE_VERSION = (harnessDeclared && harnessDeclared.engine) || ENGINE_BUILT;
+export const BUILD = `${HARNESS_VERSION}+${STAMP}`;
+/** The one line :version prints: the harness, its number, the build, and the engine behind it. */
+export const VERSION_LABEL = `jsbarevi ${HARNESS} ${BUILD} (engine ${ENGINE_VERSION})`;
 
 // ONE adapter per field. A host that re-renders (Keep) can hand us the same node twice,
 // and two engines on one document is the failure this project already paid for once: the
@@ -194,7 +211,7 @@ export function attach(el, opts = {}) {
     clipboard,
     // the full stamp, not just the semver: ":version" is the in-field way to tell
     // one commit from another, which is what a stale page looks like from inside
-    version: BUILD,
+    version: VERSION_LABEL,
     onStatus: (msg, kind) => ui.status(msg, kind),
     onModeChange: (mode, count) => {
       // The MAIN-world Escape blocker reads this: while the marker is present, a

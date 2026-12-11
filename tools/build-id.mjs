@@ -35,8 +35,8 @@ export function releaseVersion(cwd = process.cwd()) {
   }
 }
 
-/** { sha, dirty, stamp, at, version } for the checkout at `cwd`. */
-export function currentBuild({ cwd = process.cwd() } = {}) {
+/** { sha, dirty, stamp, at, version, harness, harnessVersion } for the checkout at `cwd`. */
+export function currentBuild({ cwd = process.cwd(), harness = "extension" } = {}) {
   let sha = "nogit";
   try {
     sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd, encoding: "utf8" }).trim();
@@ -46,7 +46,17 @@ export function currentBuild({ cwd = process.cwd() } = {}) {
     statusText = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd, encoding: "utf8" });
   } catch { /* not a checkout */ }
   const dirty = sha !== "nogit" && isDirty(statusText);
-  return { sha, dirty, stamp: `${sha}${dirty ? "+dirty" : ""}`, at: new Date().toISOString(), version: releaseVersion(cwd) };
+  // `version` stays the ENGINE's number. A build also records which harness family it belongs to and
+  // that family's own version, because one artefact is not the whole project (see
+  // tools/harness-version.mjs for why the numbers were split).
+  let engine = "0.0.0";
+  let harnessVer = "0.0.0";
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"));
+    engine = String(pkg.version || "0.0.0");
+    harnessVer = String((pkg.harnesses && pkg.harnesses[harness]) || pkg.version || "0.0.0");
+  } catch { /* not a checkout */ }
+  return { sha, dirty, stamp: `${sha}${dirty ? "+dirty" : ""}`, at: new Date().toISOString(), version: engine, harness, harnessVersion: harnessVer };
 }
 
 /** The module source for src/build-info.js. */
@@ -59,7 +69,9 @@ export function buildInfoSource(build) {
     + `// (the dev server serves this live from git; this file is for a plain static serve)\n`
     + `export const BUILD = ${JSON.stringify(build.stamp)};\n`
     + `export const BUILD_AT = ${JSON.stringify(build.at)};\n`
-    + `export const VERSION = ${JSON.stringify(build.version || "0.0.0")};\n`;
+    + `export const VERSION = ${JSON.stringify(build.version || "0.0.0")};\n`
+    + `export const HARNESS = ${JSON.stringify(build.harness || "extension")};\n`
+    + `export const HARNESS_VERSION = ${JSON.stringify(build.harnessVersion || build.version || "0.0.0")};\n`;
 }
 
 export const buildInfoPath = (root) => path.join(root, "src", "build-info.js");

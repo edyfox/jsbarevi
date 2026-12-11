@@ -542,3 +542,17 @@ fall back to `localStorage` (`chrome.storage` is not there), and `:e` needs a
 | `:e` needs a local server | by design — it is the "hand this to a real editor" escape hatch, not a remote service |
 | `"+p` is empty where `execCommand("paste")` is refused | the extension holds `clipboardRead`, so Chrome is fine; a PAGE world (Lark's custom scheme, an Electron `oc://` window) has no extension permission, so `"+p` falls back to what a `paste` event taught the cache. The status line says "system clipboard unavailable in this host" rather than pretending the clipboard is empty |
 | A page that stops `focusin` in capture on `document` ahead of us | discovery rides that one event; there is no per-field fallback, so such a page would never attach |
+
+
+## Version numbers are per artefact (2026-12-12)
+
+Three numbers, three owners — see `docs/DECISIONS.md` (2026-12-12).
+
+| number | bump it for | command |
+|---|---|---|
+| engine (`package.json` `version`) | `src/engine/` changes | `npm run bump:engine -- patch` |
+| extension harness (`harnesses.extension`) | input box, textarea, no-model contenteditable. **The Chrome Web Store version** | `npm run bump:extension -- patch` |
+| lark harness (`harnesses.lark`) | the Lark driver/payload | `npm run bump:lark -- patch` |
+
+A Lark change never moves the store version. `:version` prints the harness, its number, the build and
+the engine.

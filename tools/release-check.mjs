@@ -24,6 +24,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAST = process.argv.includes("--fast");
@@ -50,11 +51,11 @@ step("working tree is clean", () => {
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 
 // 2. version not already released ----------------------------------------------
-step(`0.0.0 is untouched`.replace("0.0.0", pkg.version), () => {
-  const tag = `v${pkg.version}`;
+step(`0.0.0 is untouched`.replace("0.0.0", harnessVersion(pkg, "extension")), () => {
+  const tag = `v${harnessVersion(pkg, "extension")}`;
   const exists = git(["rev-parse", "-q", "--verify", `refs/tags/${tag}`]).status === 0;
   if (exists) throw new Error(`${tag} already exists — publishing this again is a silent re-release; bump the version`);
-  ok(`${tag} is a new version`, pkg.version);
+  ok(`${tag} is a new version`, harnessVersion(pkg, "extension"));
 });
 
 // STOP HERE if preflight failed. Building anyway would overwrite
@@ -80,7 +81,7 @@ let artifact = null;
 step("build the artifact", () => {
   const r = run("npm", ["run", "build:ext"], { stdio: "inherit" });
   if (r.status !== 0) throw new Error(`build:ext exited ${r.status}`);
-  artifact = path.join(ROOT, "dist", `jsbarevi-${pkg.version}.zip`);
+  artifact = path.join(ROOT, "dist", `jsbarevi-${harnessVersion(pkg, "extension")}.zip`);
   if (!fs.existsSync(artifact)) throw new Error(`no artifact at ${path.relative(ROOT, artifact)}`);
   ok("build the artifact", `${path.relative(ROOT, artifact)} (${fs.statSync(artifact).size} B)`);
 });
@@ -97,9 +98,9 @@ step("extract the artifact", () => {
 step("artifact says what it is", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extracted, "manifest.json"), "utf8"));
   const build = JSON.parse(fs.readFileSync(path.join(extracted, "build.json"), "utf8"));
-  if (manifest.version !== pkg.version) throw new Error(`manifest ${manifest.version} != package ${pkg.version}`);
-  if (build.version !== pkg.version) throw new Error(`build.json ${build.version} != package ${pkg.version}`);
-  if (!manifest.version_name || !manifest.version_name.startsWith(`${pkg.version}+`)) throw new Error(`bad version_name ${manifest.version_name}`);
+  if (manifest.version !== harnessVersion(pkg, "extension")) throw new Error(`manifest ${manifest.version} != package ${harnessVersion(pkg, "extension")}`);
+  if (build.harness_version !== harnessVersion(pkg, "extension")) throw new Error(`build.json harness_version ${build.harness_version} != harnesses.extension ${harnessVersion(pkg, "extension")}`);
+  if (!manifest.version_name || !manifest.version_name.startsWith(`${harnessVersion(pkg, "extension")}+`)) throw new Error(`bad version_name ${manifest.version_name}`);
   if (manifest.version_name.includes("dirty")) throw new Error(`artifact is stamped DIRTY: ${manifest.version_name}`);
   if (!fs.readFileSync(path.join(extracted, "content.js"), "utf8").includes("jsbarevi")) throw new Error("content.js does not look like ours");
   ok("artifact says what it is", `${manifest.version_name}, ${fs.readdirSync(extracted).length} files`);
@@ -126,6 +127,6 @@ const size = fs.statSync(artifact).size;
 console.log(`\n\x1b[32mRELEASE READY\x1b[0m — upload \x1b[1m${path.relative(ROOT, artifact)}\x1b[0m`);
 console.log(`  size   ${size} B`);
 console.log(`  sha256 ${sha}`);
-console.log(`\n  then:  git tag -a v${pkg.version} <commit> -m "jsbarevi <version>+<commit> — published <date> ..."`);
+console.log(`\n  then:  git tag -a v${harnessVersion(pkg, "extension")} <commit> -m "jsbarevi <version>+<commit> — published <date> ..."`);
 console.log(`  and run the MANUAL smoke list in docs/EXTENSION.md § "Before you upload" —`);
 console.log(`  a machine cannot log into Gmail, Keep, Cursor or Lark.\n`);

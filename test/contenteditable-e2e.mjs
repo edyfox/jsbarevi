@@ -22,7 +22,11 @@ import { launchChrome, openPage, evaluate, waitFor, typeKeys, sendKey, sleep } f
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The semver the status line must print comes from package.json — never a literal here,
 // which is how the test itself kept blessing the hard-coded `0.1.0` label.
-const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+// Three numbers, three meanings: the engine (version), this bundle's harness (extension), and the
+// harness that packages it. The status line shows the harness; :version shows all three.
+const { version: VERSION, harnesses = {} } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+const HARNESS = "extension";
+const HARNESS_VERSION = harnesses.extension || VERSION;
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json" };
 
 let pass = 0;
@@ -1101,7 +1105,11 @@ async function main() {
 
     // ---- :version reports the build --------------------------------------
     await typeKeys(page, ":version<CR>");
-    check("status line carries the build", (await evaluate(page, "document.querySelector('.jsbarevi-line').textContent")).startsWith(`jsbarevi ${VERSION}+`), true);
+    // The status line names the HARNESS and ITS number (the extension's, for this bundle). The
+    // engine's number is not the artefact's: that is what :version is for. Both come from
+    // build-info at bundle time, so neither can be a hard-coded literal.
+    check("status line carries this harness's number",
+      (await evaluate(page, "document.querySelector('.jsbarevi-line').textContent")).startsWith(`jsbarevi ${HARNESS} ${HARNESS_VERSION}+`), true);
     // ---------------------------------------------------------------------
     // `<C-r>{register}` in a rich composer.
     //

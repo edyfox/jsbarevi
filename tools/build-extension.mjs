@@ -20,6 +20,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { currentBuild } from "./build-id.mjs";
+import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXT = path.join(ROOT, "extension");
@@ -46,9 +47,13 @@ async function main() {
   // The stamp must describe the code being packaged right now. A stamp written
   // before the last commit describes the previous one — the exact stale label the
   // label exists to prevent (see docs/ENGINE.md, "an instrument that can go stale").
-  execFileSync(process.execPath, [path.join(ROOT, "tools", "stamp-build.mjs")], { cwd: ROOT, stdio: "inherit" });
-  const build = currentBuild({ cwd: ROOT });
-  const versionName = `${pkg.version}+${build.stamp}`;
+  execFileSync(process.execPath, [path.join(ROOT, "tools", "stamp-build.mjs"), "--harness", "extension"], { cwd: ROOT, stdio: "inherit" });
+  const build = currentBuild({ cwd: ROOT, harness: "extension" });
+  // THE EXTENSION'S OWN NUMBER. The Chrome Web Store takes one version, and that version belongs to
+  // this harness (input box + textarea + no-model contenteditable) - not to the engine, and not to
+  // a per-app harness like Lark, which never ships here.
+  const extVersion = harnessVersion(pkg, "extension");
+  const versionName = `${extVersion}+${build.stamp}`;
 
   // Artifacts that OTHER tools put in dist/ are not this build's to delete. `--no-zip` is
   // used by test:ext and by the Lark payload builder (which bundles into a temp dir), and
@@ -65,7 +70,7 @@ async function main() {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
 
-  const banner = `/* jsbarevi ${versionName} — built ${new Date().toISOString()}\n`
+  const banner = `/* jsbarevi extension ${versionName} (engine ${build.version}) — built ${new Date().toISOString()}\n`
     + ` * one bundled classic script: esbuild output, no module loader, no runtime resolution.\n`
     + ` * source: https://github.com/edyfox/jsbarevi — MIT */`;
 
@@ -162,16 +167,20 @@ async function main() {
   fs.cpSync(path.join(EXT, "icons"), path.join(OUT, "icons"), { recursive: true });
 
   const manifest = fs.readFileSync(path.join(EXT, "manifest.json"), "utf8")
-    .replace("__VERSION__", pkg.version)
+    .replace("__VERSION__", extVersion)
     .replace("__VERSION_NAME__", versionName)
     .replace("__DESCRIPTION__", DESCRIPTION);
   const parsed = JSON.parse(manifest);
-  if (parsed.version !== pkg.version) fail("manifest version did not substitute");
+  if (parsed.version !== extVersion) fail("manifest version did not substitute");
   fs.writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify(parsed, null, 2) + "\n");
 
   // :version and the popup read these; one file, so the two cannot disagree.
   fs.writeFileSync(path.join(OUT, "build.json"), JSON.stringify({
+    // `version` is the ENGINE (kept for tools and for :version); the artifact's own number is
+    // `harness_version`, and `version_name` is what a store sees.
     version: pkg.version,
+    harness: "extension",
+    harness_version: extVersion,
     version_name: versionName,
     stamp: build.stamp,
     built_at: new Date().toISOString(),
@@ -193,7 +202,7 @@ async function main() {
   // fine: the bundler may fold the prefix into the stamp instead.)
   for (const [literal] of content.matchAll(/"(\d+\.\d+\.\d+)\+"/g)) {
     const semver = literal.slice(1, -2);
-    if (semver !== pkg.version) fail(`content.js hard-codes semver "${semver}+" — this build is ${pkg.version}`);
+    if (semver !== extVersion) fail(`content.js hard-codes semver "${semver}+" — this build is ${extVersion}`);
   }
 
   const files = walk(OUT).map((f) => path.relative(OUT, f)).sort();
@@ -201,7 +210,7 @@ async function main() {
   console.log(`  version ${versionName}`);
 
   if (!noZip) {
-    const zip = path.join(OUT, `jsbarevi-${pkg.version}.zip`);
+    const zip = path.join(OUT, `jsbarevi-${extVersion}.zip`);
     execFileSync("zip", ["-q", "-r", "-X", zip, ...files], { cwd: OUT });
     console.log(`  ${path.relative(ROOT, zip)} — ${(fs.statSync(zip).size / 1024).toFixed(0)} KiB (upload this)`);
   }

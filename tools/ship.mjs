@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -69,7 +70,7 @@ function stamp(msg) {
 }
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-stamp(`ship jsbarevi ${pkg.version}`);
+stamp(`ship jsbarevi ${harnessVersion(pkg, "extension")}`);
 
 // 1. Build (the packager stamps the build id, substitutes the manifest version, and
 //    writes dist/ + the Web Store zip).
@@ -77,14 +78,14 @@ run(process.execPath, [path.join(ROOT, "tools", "build-extension.mjs")]);
 
 // 2. Verify what was built, not what we intended to build.
 const manifest = JSON.parse(fs.readFileSync(path.join(DIST, "manifest.json"), "utf8"));
-if (manifest.version !== pkg.version) {
-  console.error(`manifest version ${manifest.version} != package ${pkg.version}`);
+if (manifest.version !== harnessVersion(pkg, "extension")) {
+  console.error(`manifest version ${manifest.version} != package ${harnessVersion(pkg, "extension")}`);
   process.exit(1);
 }
 const build = JSON.parse(fs.readFileSync(path.join(DIST, "build.json"), "utf8"));
 // The zip must be THIS version's. A carried-over zip from a previous release is worse than
 // no zip at all, because it looks like the artifact you asked for.
-const zipName = `jsbarevi-${pkg.version}.zip`;
+const zipName = `jsbarevi-${harnessVersion(pkg, "extension")}.zip`;
 const zip = fs.existsSync(path.join(DIST, zipName)) ? zipName : null;
 console.log(`  manifest   ${manifest.version} (${manifest.version_name})`);
 console.log(`  build      ${build.stamp ?? build.build ?? JSON.stringify(build).slice(0, 60)}`);
@@ -129,7 +130,7 @@ if (sync) {
     }
     const after = JSON.parse(fs.readFileSync(path.join(DESKTOP_EXT, "manifest.json"), "utf8"));
     console.log(`  desktop    ${previousVersion} -> ${after.version}  (previous kept at ${retired})`);
-    if (after.version !== pkg.version) {
+    if (after.version !== harnessVersion(pkg, "extension")) {
       console.error("copy did not take: the desktop manifest still disagrees");
       process.exit(1);
     }

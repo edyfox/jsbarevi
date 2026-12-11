@@ -24,6 +24,9 @@ import { launchChrome, openPage, evaluate, waitFor, typeKeys, sleep } from "./li
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PAYLOAD = path.join(ROOT, "dist", "lark-payload.js");
+const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+const pkgVersion = String(PKG.version || "0.0.0");
+const pkgHarnesses = { engine: pkgVersion, ...(PKG.harnesses || {}) };
 
 let pass = 0;
 let fail = 0;
@@ -115,6 +118,16 @@ async function main() {
     console.log("\n\x1b[1mthe payload installs itself like a Lark shell would\x1b[0m");
     check("the payload ran", await evaluate(page, "!!globalThis.__larkVimInjected"), true);
     check("it names the write path the page needs", await evaluate(page, "globalThis.jsbareviDriverName"), "lark");
+    // ONE NUMBER PER ARTEFACT. This payload is the Lark harness, so it declares its own identity and
+    // its own version: a Lark-only change bumps harnesses.lark and must never move the Chrome Web
+    // Store version of the extension bundle it contains. The engine keeps the third number.
+    check("it declares the harness it is, not the bundle it contains",
+      await evaluate(page, "globalThis.jsbareviHarness && globalThis.jsbareviHarness.name"), "lark");
+    check("...with the Lark harness number",
+      await evaluate(page, "globalThis.jsbareviHarness.version"),
+      (pkgHarnesses.lark || pkgHarnesses.engine || pkgVersion));
+    check("...and the engine it was built against",
+      await evaluate(page, "globalThis.jsbareviHarness.engine"), pkgVersion);
     check("it publishes the host-editor lookup the probe measures through",
       await evaluate(page, "typeof globalThis.jsbareviHostEditor"), "function");
     check("...and with driverEdits off the named driver is the default one",
