@@ -22,29 +22,51 @@
 //   * `ExecCommand` exists but is a RICH-INSERT surface only: every call site in the app
 //     passes `FILE`, `LINK`, `MENTION`, `EMOJI`, `CODE_BLOCK_V2` — there is no plain
 //     text-insert or delete command, so it cannot carry a ranged text edit.
+//   * The model can be ADDRESSED, in both directions, from the page
+//     (`common/a8789d1380.js`, the editor-kit chunk):
+//         `contentState.getZoneState(zoneId)`            -> the zone
+//         `zone.getLine(i)` .getModelText() .length() .hasLineMarker()
+//         `zone.pointToOffset({line, offset})`           position -> flat
+//         `zone.offsetToPoint(flat)`                     flat -> position
+//         `selection.setSelection({start, len, zoneId})` flat range -> model selection
+//     and `insertData` reads that selection back with `toPosition()` and applies ONE
+//     changeset. So an edit needs no DOM range at all.
 //
-// So the write path is: put the HOST's selection on the range, then ask the host to apply
-// the change through its own pipeline. Reads and geometry stay DOM (`contenteditable-dom.js`,
-// proven on three hosts) because the adapter verifies against the text it reads back, and
-// the adapter's diff/verify policy is not this file's to weaken.
+// THE SECOND MEASUREMENT, and the reason this file was rewritten (2026-12-11, 0.11.x):
+// every DOM-projected range was a translation between two documents, and the translations
+// were wrong in a shape-dependent way — an endpoint on a line boundary landed one
+// character early (measured `start 3, len 2` for `[4,5)`), `o`/`O` produced two line breaks
+// in two places, and a delete ending on a line start over-deleted by one. Nine versions
+// verified the write and could not fix it, because the ruler was wrong. So the driver now
+// READS and WRITES in the host's own coordinate space, and the DOM keeps only geometry
+// (`caretRect`, `rangeRects`), the caret hint, and the repaint target.
 //
-// OFF BY DEFAULT, DELIBERATELY. `__larkVimCfg.driverEdits` is the switch, and while it is
-// false every method below delegates to `domDriver` — byte-for-byte today's behaviour. The
-// probe in the payload measures whether the model path actually lands in the LIVE host;
-// the beacon can flip this without a re-patch, which is the promise the config already makes.
+// WHAT IS NOT THIS FILE'S TO CHANGE: the adapter above still diffs against the document,
+// still snapshots, and still re-reads after every write (`edit-reverted` / `edit-refused`).
+// A refused range is reported, never applied. OFF BY DEFAULT via the same switch as
+// before (`__larkVimCfg.driverEdits`), read per commit so a beacon change needs no
+// re-patch; while it is false every method below delegates to `domDriver`, byte-for-byte
+// yesterday's behaviour.
+//
+// ONE THING STAYS DOM ON PURPOSE: `place`/`project`. 0.10.8–0.10.10 put a verify-and-
+// correct loop on the caret, which `_writeSelection` calls on EVERY selection change —
+// several DOM writes and synthetic events per frame, racing the user's mouse. A caret is a
+// hint, not a claim. The edit paths carry the verification, because a wrong range costs
+// text; the caret does not.
 
 import * as dom from "./contenteditable-dom.js";
 import { domDriver } from "./contenteditable-driver.js";
 
 const HOSTS = new WeakMap();
-/** The last paragraph break this driver made: `{el, offset, after}`. See insertParagraphAt. */
+/** Zone id per field, so a read before the host has a selection can still find its zone. */
+const ZONES = new WeakMap();
 /**
  * The last paragraph break made on the DOM path: `{el, offset, after}`.
  *
  * The adapter asks for the break a second time when its read-back disagrees ("mid-block split
  * needs two"). On a host where the first call already created the line, that produced two empty
  * lines - reported 2026-12-11 - so an immediate repeat at the same anchor is treated as satisfied.
- * This is host-agnostic and independent of the Lark model path, which refuses `o`/`O` entirely.
+ * This is host-agnostic and independent of the Lark model path.
  */
 let lastBreak = null;
 
@@ -55,9 +77,6 @@ let lastBreak = null;
  * base-editor component puts the editor instance on `this.editor` and `insertData` on
  * itself. Walking `return` (parent) is what makes this independent of which component in
  * the chain happens to hold it.
- *
- * Returns the ComponentInstance? No — returns whatever object owns `insertData`, because
- * that is the thing that knows how to apply a change.
  */
 export function hostEditorOf(node) {
   const cached = HOSTS.get(node);
@@ -94,6 +113,12 @@ export function hostEditorOf(node) {
  */
 const trimTrailingEmpties = (text) => String(text).replace(/\n+$/, "");
 
+/** Empty lines in the DOM carry zero-width placeholders; they are layout, not content. */
+const stripZeroWidth = (text) => String(text).replace(/[\u200B\uFEFF]/g, "");
+
+/** What a user would call "the same text", in either ruler. */
+const sameText = (a, b) => trimTrailingEmpties(stripZeroWidth(a)) === trimTrailingEmpties(stripZeroWidth(b));
+
 /** Is the model write path on? Read per commit, so the beacon can flip it. */
 function modelOn() {
   try {
@@ -102,32 +127,189 @@ function modelOn() {
   } catch { return false; }
 }
 
+function config() {
+  try { return globalThis.__larkVimCfg || {}; } catch { return {}; }
+}
+
+/** The host's own selection object, or null on an older build. */
+function selectionOf(host) {
+  return (host && host.editor && host.editor.selection) || null;
+}
+
 /**
- * One ranged change, through the host.
+ * The zone being edited, resolved in the host's own terms.
  *
- * `insertData` is the whole edit: it retains `start`, deletes `len` and inserts `text` in
- * ONE changeset, so a replace is one model transaction rather than a burst of key events
- * the model may coalesce. The range it uses is the host's OWN selection, which is why the
- * range is applied to the DOM selection first: the host owns that caret, and this driver
- * never writes a model that disagrees with the document the user can see.
+ * The zone id comes from the host's own selection (that is the field the user is in), which is
+ * also the thing `insertData` will use. Once seen it is remembered per field, so a read that
+ * happens before the host has published a selection still finds the right zone.
+ *
+ * Returns `{host, state, zoneId}` or null. Null means "this build does not expose the model" -
+ * every caller then keeps the old DOM behaviour instead of guessing.
  */
+function zoneOf(node) {
+  const host = hostEditorOf(node);
+  if (!host || typeof host.getContentState !== "function") return null;
+  let content = null;
+  try { content = host.getContentState(); } catch { return null; }
+  if (!content || typeof content.getZoneState !== "function") return null;
+
+  let zoneId = null;
+  const sel = selectionOf(host);
+  if (sel && typeof sel.getSelection === "function") {
+    try {
+      const range = sel.getSelection();
+      const start = range && range.start;
+      if (start && start.zoneId) zoneId = start.zoneId;
+    } catch { /* a selection that cannot be read is not a selection */ }
+  }
+  if (!zoneId) zoneId = ZONES.get(node) || null;
+  if (!zoneId) return null;
+
+  let state = null;
+  try { state = content.getZoneState(zoneId); } catch { return null; }
+  if (!state || typeof state.getModelText !== "function" || typeof state.length !== "function") return null;
+  if (typeof state.offsetToPoint !== "function") return null;
+  ZONES.set(node, zoneId);
+  return { host, content, state, zoneId };
+}
+
 /**
- * Make the host absorb the DOM selection NOW.
+ * The host's own document text. This IS the document: it is what the host repaints from.
  *
- * This one line is the difference between a working model edit and the symptom this whole
- * seam was scoped down for. Measured in a live composer on 2026-12-11 (battery
- * `lark-model-step`, `_local/scratchpad/ext-injection/lark-harness-2026-12-11.md`):
+ * `zoneState.getModelText()` is the concatenation of the zone's lines, each carrying its own
+ * terminator, so it is one newline longer than the visible text when the last line ends with
+ * one. `read` trims that tail for the same reason it trims the DOM's empty blocks: a trailing
+ * blank line is not part of the buffer, and the engine adds its own.
+ */
+function modelTextOf(zone) {
+  try {
+    const text = zone.state.getModelText();
+    return typeof text === "string" ? text : null;
+  } catch { return null; }
+}
+
+/**
+ * The document as the buffer should see it, plus which ruler it came from.
  *
- *   project [2,4) alone        -> host selection still at its own caret (6,0); a replace
- *                                 inserted at 6 instead of replacing anything
- *   project + this dispatch    -> host selection (2,2); `insertData("XY")` turned "abcdef"
- *                                 into "abXYef", and a delete of [0,2) turned it into "XYef"
+ * The model is preferred because it is the host's truth. BUT it can hold STALE text that
+ * disagrees with the document - measured 2026-12-11, the first model edit after opening a chat
+ * repainted the previous draft over the new lines. So the two rulers must agree on the visible
+ * text before the model is trusted; when they disagree the DOM is used, which is the text the
+ * user can see.
+ */
+function readBoth(node) {
+  const domText = trimTrailingEmpties(dom.getFlatText(node));
+  if (!modelOn()) return { text: domText, zone: null, model: false };
+  const zone = zoneOf(node);
+  if (!zone) return { text: domText, zone: null, model: false };
+  const raw = modelTextOf(zone);
+  if (raw === null) return { text: domText, zone: null, model: false };
+  if (!sameText(raw, domText)) return { text: domText, zone, model: false, stale: true };
+  return { text: trimTrailingEmpties(raw), zone, model: true };
+}
+
+/**
+ * Put the host's selection on a FLAT range, in the host's own coordinate space.
+ *
+ * `setSelection({start, len, zoneId})` goes through the host's own `toRange()`, which resolves
+ * both ends with `zoneState.offsetToPoint()` - the same mapping the host uses for its caret -
+ * and then clamps them with `fixRangePoint()`. Nothing is projected onto the DOM, so there is no
+ * translation to get wrong, and no `selectionchange` to dispatch afterwards.
+ *
+ * The range is then READ BACK, because the clamp is real: `fixRangePoint` caps a line's offset
+ * at `getModelText().length - 1`, so an end that sits past the last character comes back one
+ * short. Accepting an unverified range is what ate characters for nine versions; this returns
+ * false instead and lets the caller try the next shape or refuse.
+ */
+function setRange(zone, from, len) {
+  const sel = selectionOf(zone.host);
+  if (!sel || typeof sel.setSelection !== "function" || typeof sel.getSelection !== "function") return false;
+  try {
+    sel.setSelection({ start: from, len, zoneId: zone.zoneId }, false);
+  } catch { return false; }
+  let now = null;
+  try {
+    const range = sel.getSelection();
+    now = range && typeof range.toPosition === "function" ? range.toPosition() : null;
+  } catch { return false; }
+  return !!now && now.start === from && now.len === len;
+}
+
+/**
+ * One ranged change, through the host's own pipeline.
+ *
+ * Order matters: the model range first (exact for every shape, including cross-line ones),
+ * then the same range extended to the untrimmed end (the clamp above shortens a range that
+ * ends on the last character), then - only if the model cannot express it - the old DOM
+ * projection with the `selectionchange` sync, which is exact for single-line ranges and is the
+ * shape that already worked. Every one of the three ends in the host's own `insertData`, so the
+ * change is always ONE changeset in the host's model. The adapter's verify-after-write then
+ * judges the result; this function never papers over one.
+ */
+function applyRange(node, from, to, text) {
+  const zone = zoneOf(node);
+  const body = text === undefined || text === null ? "" : String(text);
+  const len = Math.max(0, to - from);
+
+  if (zone) {
+    // A STALE MODEL MUST NOT TAKE THE EDIT. Measured 2026-12-11: the first model edit after
+    // opening a chat can apply to the previous draft and repaint it over what the user typed.
+    // The DOM is the text the user can see, so when the two rulers disagree this refuses and
+    // the adapter reports it — instead of writing into a document nobody is looking at.
+    const raw = modelTextOf(zone);
+    if (raw === null || !sameText(raw, dom.getFlatText(node))) return false;
+
+    if (setRange(zone, from, len)) {
+      try { zone.host.insertData(body); return true; } catch { return false; }
+    }
+
+    // The clamp: `fixRangePoint` caps a line offset at `getModelText().length - 1`, so a range
+    // that ends on the document's last character loses its last character. The host's own text
+    // keeps a terminator on the final line, so extending the end to the untrimmed length is the
+    // same *text* position expressed where the clamp allows it.
+    const visibleLen = trimTrailingEmpties(stripZeroWidth(raw)).length;
+    if (to >= visibleLen && raw.length > visibleLen) {
+      if (setRange(zone, from, raw.length - from)) {
+        try { zone.host.insertData(body); return true; } catch { return false; }
+      }
+    }
+  }
+
+  // Last resort: the DOM projection the previous generation used. It is still the right answer
+  // for a host that exposes `insertData` but no model to address, and it is exact for the
+  // single-line ranges it is proven on. The range is then CHECKED against the host's own
+  // position whenever there is a model to check it against: a projection that came back
+  // shortened or widened must be refused, not applied.
+  const host = hostEditorOf(node);
+  if (!host) return false;
+  if (from !== to || body) {
+    dom.projectRange(node, from, to);
+    syncSelection();
+  }
+  if (zone) {
+    const sel = selectionOf(zone.host);
+    let now = null;
+    try {
+      const range = sel && sel.getSelection && sel.getSelection();
+      now = range && typeof range.toPosition === "function" ? range.toPosition() : null;
+    } catch { now = null; }
+    if (!now || now.start !== from || now.len !== len) {
+      reportRange({ why: "projection-mismatch", from, len, got: now && { start: now.start, len: now.len } });
+      return false;
+    }
+  }
+  try {
+    host.insertData(body);
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Make the host absorb the DOM selection NOW. Only the last-resort path uses this.
  *
  * The host pulls the DOM selection into its model through an EventDelegator that registers
- * `selectionchange` on `document` (`messenger.asar`, `tt()`), so re-firing the event makes
- * it read our projection synchronously instead of on the browser's schedule. Without it the
- * model lags one step behind, which is exactly how "a range becomes a one-character
- * deletion" happens.
+ * `selectionchange` on `document`, so re-firing it asks the host to read the selection it is
+ * already watching instead of waiting for the browser's schedule.
  */
 function syncSelection() {
   try {
@@ -138,47 +320,9 @@ function syncSelection() {
   }
 }
 
-/** The host's own selection object, or null on an older build. */
-function selectionOf(host) {
-  return (host && host.editor && host.editor.selection) || null;
-}
-
-/**
- * The host's OWN position for a flat offset.
- *
- * This exists because our flat offsets do not survive the trip into the host's model across
- * line boundaries. Measured 2026-12-11 on a three-line composer (`aaa/bbb/ccc`, flat offsets
- * 0..10, newlines at 3 and 7):
- *
- *   project flat [4,5) -> host (start 3, len 2)      // 4 is line 2's first character
- *   project flat [8,9) -> host (start 7, len 2)      // 8 is line 3's first character
- *   project flat [4,7) + insertData("XY") -> "aaaXY\nccc"   // applied [3,6): "
-bb" replaced
- *
- * i.e. every endpoint sitting on a line boundary lands one character early, so a cross-line
- * range silently eats the newline before it. Single-line edits are exact, which is why `dw`,
- * `x`, `dd` and `p` felt fine and undo (which usually spans a line break) did not.
- *
- * Rather than reimplement the host's line/marker arithmetic, ask it: put a caret there, let it
- * absorb the selection, and read back the position object it produced. Those objects are what
- * `setSelection({start, end})` wants, so the range never leaves the host's own coordinate space.
- */
-function applyRange(el, from, to, text) {
-  const host = hostEditorOf(el);
-  if (!host) return false;
-  if (from !== to || text) {
-    // `projectRange` returns nothing to judge: the adapter never checks it either, and a host
-    // that ignores the projection is caught by verify-after-write, not here.
-    dom.projectRange(el, from, to);
-    // ...but the host will not see it until its own `selectionchange` handler runs, so ask.
-    syncSelection();
-  }
-  try {
-    host.insertData(text === undefined ? "" : String(text));
-    return true;
-  } catch {
-    return false;
-  }
+/** The document text, from whichever ruler can be trusted for this read. */
+function readText(node) {
+  return readBoth(node).text;
 }
 
 export const larkDriver = {
@@ -196,29 +340,18 @@ export const larkDriver = {
     // i.e. the host dropped it. Human typing never does that, and the adapter's drain exists
     // for exactly this shape ("a host that coalesces a burst"), so the knob is honoured here
     // too: one edit per tick, off by default.
-    const cfg = globalThis.__larkVimCfg;
-    return { slowEdits: !!(cfg && cfg.slowEdits === true), destructiveEdits: true };
+    return { slowEdits: config().slowEdits === true, destructiveEdits: true };
   },
 
-  // --- read (DOM: this is what the adapter verifies against) ----------------
-  read: (el) => trimTrailingEmpties(dom.getFlatText(el)),
+  // --- read (the host's own document; the DOM only when the two disagree) ---
+  read: (el) => readText(el),
   blocks: (el) => dom.getBlocks(el),
   offsetAt: (el, node, offset) => dom.flatOffsetAt(el, node, offset),
-  // The caret lives in the same trimmed document as `read`, or the engine and the driver
-  // disagree about where the end is (the second half of the same bug).
-  cursor: (el) => Math.min(dom.flatOffsetFromSelection(el), trimTrailingEmpties(dom.getFlatText(el)).length),
+  // The caret lives in the same document as `read`, or the engine and the driver disagree
+  // about where the end is (that was the second half of the phantom-line bug).
+  cursor: (el) => Math.min(dom.flatOffsetFromSelection(el), readText(el).length),
 
   // --- caret and projection (the host tracks this selection) ---------------
-  /**
-   * Put the caret at a flat offset, and PROVE the host agrees.
-   *
-   * Reported 2026-12-11, `o` on the middle line of `aaa/bbb/ccc`: the new line was created
-   * correctly and the caret landed at offset 1 of `ccc` instead of the empty line's start -
-   * a block-adjacent offset where an empty block's placeholder `<br>` makes the DOM position
-   * ambiguous. `o`/`O` are the only gestures that hit it, and only their CARET was wrong, so
-   * the fix is the same pattern as the range check: place, read the host's own position, and
-   * correct by the measured delta before giving up.
-   */
   // One plain DOM write, deliberately. 0.10.8-0.10.10 replaced this with "place, read the
   // host's position, correct, verify", and that was the regression: `_writeSelection` calls
   // this on EVERY selection change, so a mouse drag got several setCursorAt calls and several
@@ -227,6 +360,7 @@ export const larkDriver = {
   // verification, where a wrong range actually costs text.
   place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
   project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
+
   // --- ranges -------------------------------------------------------------
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
   snapInsert: (el, offset) => dom.snapInsert(el, offset),
@@ -253,36 +387,34 @@ export const larkDriver = {
     return applyRange(el, offset, offset, text);
   },
   /**
-   * Lazily the same break twice: the adapter's `o`/`O` path calls this again when its read-back
-   * disagrees with the text it expects ("mid-block split needs two"), and in this host the
-   * first call already created the line - so the second one produced TWO empty lines above the
-   * cursor. Reported 2026-12-11 on `aaa / [b]bb / ccc` + `O`.
+   * `o` / `O`: one newline, inserted through the model at the anchor.
    *
-   * So: remember what the document looked like right after a break at an anchor, and treat an
-   * immediate second call at the SAME anchor as satisfied. If anything else changed in between
-   * (or the first call did nothing, because the host refused it), the text differs and the call
-   * goes through as normal. Nothing else about the gesture changes.
-   */
-  /**
-   * REFUSED in this host, deliberately - see the measurement below.
+   * OUT OF SERVICE UNTIL A LIVE RUN PROVES IT (`breakEdits`, default false).
    *
-   * Measured 2026-12-11 with the driver's own instrumentation, on a single `o`:
+   * Measured 2026-12-11: with the range projected through the DOM, one break did NOT produce
+   * "the text plus one newline" - `{"fixed":"attempted","ourLines":7,"hostLines":6,
+   * expectedLen":14,"now":"aaa\n\n\nbbb\n\n\nccc"}` - i.e. blank lines in two places, and
+   * repeated presses damaged a draft. That measurement was taken against the wrong ruler (the
+   * same one that made every cross-line range land one character early), so the break is being
+   * re-measured in the model's own space rather than re-litigated: the probe runs the real
+   * function on a seeded document, and `breakEdits` stays false until that run says the settled
+   * text is exactly one newline at the anchor.
    *
-   *   lark-break {"fixed":"attempted","ourLines":7,"hostLines":6,
-   *               "expectedLen":14,"now":"aaa\n\n\nbbb\n\n\nccc"}
-   *
-   * One break does NOT produce "the text plus one newline". The result is a structurally
-   * different document (blank lines in two places), our flat view and the host's model do not
-   * agree on the line count, and reconciling it after the fact either moves the caret or
-   * corrupts the text. Repeated presses can therefore damage a draft.
-   *
-   * So `o`/`O` are out of service here until the driver reads and writes positions in the host's
-   * own coordinate space (line/offset from the content state) instead of translating the DOM.
    * Returning false makes the adapter report "the editor refused the edit" and leaves the
    * document untouched - the only outcome on this host that is always safe.
    */
   insertParagraphAt(el, offset) {
-    if (modelOn()) return false;
+    if (modelOn()) {
+      if (config().breakEdits !== true) return false;
+      const before = readText(el);
+      const ok = applyRange(el, offset, offset, "\n");
+      const after = ok ? readText(el) : before;
+      const want = before.slice(0, offset) + "\n" + before.slice(offset);
+      // Report what the break became, always: this is the measurement that decides whether the
+      // gesture comes back, so it must not be inferred from a screenshot.
+      reportBreak({ fixed: after === want ? "ok" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
+      return after === want;
+    }
     const snapshot = () => dom.getFlatText(el);
     const now = snapshot();
     if (lastBreak && lastBreak.el === el && lastBreak.offset === offset && lastBreak.after === now) {
@@ -297,12 +429,59 @@ export const larkDriver = {
     // `<C-r>{register}` already sits on the host's caret: no range arithmetic, just the
     // change — the one case where the host's own selection is the answer by construction.
     const el = globalThis.document?.activeElement;
-    const host = el ? hostEditorOf(el) : null;
-    if (!host) return false;
-    try { host.insertData(String(text)); return true; } catch { return false; }
+    const zone = el ? zoneOf(el) : null;
+    if (!zone) return false;
+    try { zone.host.insertData(String(text)); return true; } catch { return false; }
   },
 
   // --- geometry -----------------------------------------------------------
   caretRect: (el, offset) => dom.caretRect(el, offset),
   rangeRects: (el, from, to, opts) => dom.rangeRects(el, from, to, opts),
 };
+
+/** One beacon per `o`/`O`: what the break became, so the next diagnosis has numbers. */
+function reportBreak(detail) {
+  try {
+    globalThis.__jsbareviReport?.("lark-break", JSON.stringify(detail).slice(0, 400));
+  } catch { /* diagnostics must not be able to break a gesture */ }
+}
+
+/** A refused range, with the numbers that explain the refusal. */
+function reportRange(detail) {
+  try {
+    globalThis.__jsbareviReport?.("lark-range", JSON.stringify(detail).slice(0, 400));
+  } catch { /* ignore */ }
+}
+
+/** Read-only view of the coordinate system, for the payload's probe. */
+export function larkModelMap(node) {
+  const zone = zoneOf(node);
+  if (!zone) return null;
+  const raw = modelTextOf(zone);
+  const lines = [];
+  try {
+    const count = zone.state.length();
+    for (let i = 0; i < count && i < 40; i++) {
+      const line = zone.state.getLine(i);
+      const text = line && typeof line.getModelText === "function" ? line.getModelText() : null;
+      lines.push({
+        i,
+        text: text === null ? null : JSON.stringify(text).slice(0, 40),
+        len: line && typeof line.length === "function" ? line.length() : null,
+        marker: line && typeof line.hasLineMarker === "function" ? line.hasLineMarker() : null,
+        start: typeof zone.state.pointToOffset === "function" && text !== null
+          ? zone.state.pointToOffset({ line: i, offset: 0 }) : null,
+        end: typeof zone.state.pointToOffset === "function" && text !== null
+          ? zone.state.pointToOffset({ line: i, offset: Math.max(0, String(text).length - 1) }) : null,
+      });
+    }
+  } catch { /* a partial map is still a map */ }
+  let sel = null;
+  try {
+    const s = selectionOf(zone.host);
+    const r = s && s.getSelection && s.getSelection();
+    const p = r && r.toPosition && r.toPosition();
+    if (p) sel = { start: p.start, len: p.len };
+  } catch { /* ignore */ }
+  return { zoneId: String(zone.zoneId).slice(0, 8), rawLen: raw === null ? null : raw.length, raw: raw === null ? null : JSON.stringify(raw).slice(0, 80), lines, sel };
+}

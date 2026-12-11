@@ -1317,3 +1317,90 @@ only way "our document" and "their document" stop being two different objects.
 Recorded so nobody re-litigates it: everything else measured today still stands — cross-line
 replace is exact, a wrong range is refused rather than applied, `dw`/`x`/`dd`/`p` work, and the
 trailing-phantom-line trim is verified.
+
+## The driver reads and writes in the host's own space (2026-12-11, 0.12.0)
+
+The previous entry ended on a promise: `o`/`O` stay out of service until positions come from
+the model. This is that change, and it went further than `o`/`O`, because once the model is
+addressable there is no reason to translate the DOM for any edit.
+
+**The coordinate system, read out of the shipped chunk** (`messenger.asar` →
+`common/a8789d1380.js`; Lark has no DevTools, so the container is the only source):
+
+| what | where it lives | what it means |
+|---|---|---|
+| the zone's text | `contentState.getZoneState(id).getModelText()` | the concatenation of its lines, each with its own terminator |
+| the lines | `zone.getLine(i)` → `.getModelText()`, `.length()`, `.hasLineMarker()` | `length()` includes the terminator; a line marker makes column 0 offset 1 |
+| flat → position | `zone.offsetToPoint(n)` | a flat offset on a line's END belongs to the **next** line at 0 |
+| position → flat | `zone.pointToOffset({line, offset})` | `line._offsetStart + offset` |
+| a range | `selection.setSelection({start, len, zoneId})` | the host converts it with `offsetToPoint` and clamps it itself |
+| an edit | `host.insertData(text)` | one changeset at the selection, read back with `toPosition()` |
+
+**Two measurements decided the design, both from source and both cheap to re-check:**
+
+1. **`setSelection` takes a FLAT range.** `_calcCompleteModelRange` branches on
+   `typeof start === "number"`: a number is converted with `offsetToPoint`, an object is taken
+   as a `{line, offset}` point. So the driver never builds a range out of DOM positions at all —
+   it hands over `{start, len, zoneId}` and the host does the conversion the same way it does
+   for the user's own caret.
+2. **The clamp is real and it is lossy.** `fixRangePoint` caps a line's offset at
+   `getModelText().length - 1`, so a range whose end sits exactly past the last character of
+   the document comes back SHORT. That is the shape where a "verified" placement used to eat a
+   character. The driver therefore treats placement as a claim: set, read `toPosition()` back,
+   accept only an exact `{start, len}`, and otherwise try one documented alternative (extend the
+   end to the untrimmed length, which is the same text position where the clamp allows it) and
+   then REFUSE.
+
+**Why this is not a rewrite of the policy above it.** `capabilities()`, the diff, the
+snapshots and verify-after-write are untouched. A refused range reaches the adapter as
+`false`, which it already reports as "this editor refused the edit". The engine is untouched
+(`src/engine/` has not changed since 2026-11-25).
+
+**What the driver now does, in one table:**
+
+| method | 0.11.x | 0.12.0 |
+|---|---|---|
+| `read` | DOM blocks joined, trailing empties trimmed | the host's `getModelText()`, trimmed — **but only when it agrees with the DOM** (see below) |
+| `deleteRange` / `insertTextAt` / `insertWithBreaks` | project the DOM, re-fire `selectionchange`, `insertData` | `setSelection({start, len, zoneId})`, verify, `insertData`; DOM projection kept only as a verified last resort |
+| `insertParagraphAt` (`o`/`O`) | refused | one "\n" through the model, **behind `breakEdits`**, reporting `lark-break` |
+| `place` / `project` | one plain DOM write | **unchanged** — deliberately |
+| `cursor` | DOM caret, clamped to the read length | unchanged, clamped to the new read |
+| `blocks`, `offsetAt`, `snap*`, geometry | DOM | unchanged |
+
+**The stale-model guard, and why it is not paranoia.** Measured 2026-12-11: after a chat is
+opened the model can still hold the PREVIOUS draft, and the first model edit repaints it over
+what the user typed. If `read` trusted the model unconditionally, the adapter would adopt that
+ghost text as the document. So both directions are gated on the two rulers agreeing on the
+visible text (zero-width placeholders and trailing newlines stripped); when they disagree the
+DOM is read and the edit is refused. A refused keystroke is recoverable in one tick; a
+resurrected draft is not.
+
+**`o`/`O` stay gated behind `breakEdits: false`.** The refusal that produced the 0.11.12
+entry was measured against the wrong ruler (`ourLines 7` vs `hostLines 6`, blank lines in two
+places), so it is being re-measured in the model's own space rather than re-litigated — but not
+by trusting this reasoning. The payload's battery turns `breakEdits` on for one step, runs the
+REAL function on a seeded document, and reports `lark-break {fixed, offset, ourLines,
+expectedLen, now}`. The gesture comes back when that run says the settled text is exactly the
+text plus one newline at the anchor.
+
+**Pinned by tests, and each case has a witness:** `test/contenteditable-e2e.mjs` `/larkmodel`
+is a fixture that implements the shipped model (`offsetToPoint`, `fixRangePoint`'s clamp,
+`insertData` as one changeset) — a flat-string fixture could not have exercised any of this.
+It covers: `read` being the host's document while the DOM still carries Lark's empty tail
+blocks; a cross-line delete whose end sits on a line start (the shape that over-deleted and
+then refused for nine versions); a cross-line replace; the paragraph break with `breakEdits` on
+and off; a stale model refusing the edit; the inert path staying the default driver; and a
+model whose last line has no terminator, where the clamp makes a range inexpressible and the
+driver must refuse rather than shorten it. `?inert` and the old `/larkdriver` and `/larktrail`
+cases are unchanged and still pass.
+
+**Not done, deliberately:** the `o`/`O` switch stays off until a live run (above); the
+last-resort DOM projection is still unverified on a host with no model AND no readable
+selection (an old build — there is nothing to compare against, and refusing would remove the
+insert path that works there); and `getText()` is still not an oracle (it is zone-scoped; the
+DOM and the zone's own line list are).
+
+**One trap re-paid:** a backtick inside `tools/lark-payload.mjs`'s template literal breaks the
+GENERATED file and is reported against the generator. It cost one build again today, in a
+comment. The durable fix (payload body in its own file, read with `fs.readFileSync`) is still
+worth doing and still not done.

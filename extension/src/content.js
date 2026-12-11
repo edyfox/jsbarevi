@@ -15,7 +15,7 @@
 // would have got on its own.
 
 import { attach } from "../../src/entry.js";
-import { larkDriver, hostEditorOf } from "../../src/entry.js";
+import { larkDriver, hostEditorOf, larkModelMap } from "../../src/entry.js";
 import { HttpEditorSession } from "../../src/adapters/editor-session.js";
 import { pageTheme, refreshTheme } from "../../src/adapters/theme.js";
 import { isExcluded, sitePatterns } from "./sites.js";
@@ -358,6 +358,10 @@ globalThis.jsbareviHostEditor = hostEditorOf;
 // ...and the driver itself, so a measurement can use the SAME read/project the edits use
 // instead of a second copy of the offset arithmetic. Nothing in production reads this.
 globalThis.jsbareviHostDriver = larkDriver;
+// ...and a read-only map of the host's own coordinate space (zones, lines, offsets, the
+// selection), so a live run can report the ruler the driver is using instead of inferring it
+// from screenshots. Read-only by construction: it calls no setter.
+globalThis.jsbareviHostModel = larkModelMap;
 
 /** One field, one adapter, one UI. Attaching twice would mean two engines. */
 function attachField(el) {

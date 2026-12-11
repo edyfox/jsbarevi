@@ -581,10 +581,215 @@ const LARK_TRAIL_HOST = `<!doctype html>
   window.ready = true;
 </script>`;
 
+// ---- a Lark composer whose HOST OWNS A REAL DOCUMENT MODEL ------------------
+//
+// The fixture above models the write path as a flat string, which is enough to prove that the
+// driver goes through `insertData` — but not enough to exercise a driver that addresses the
+// model directly. This one implements the shape read out of the shipped chunk
+// (`messenger.asar` → `common/a8789d1380.js`), because that shape is the whole reason the
+// driver exists:
+//
+//   contentState.getZoneState(zoneId) -> zone
+//   zone.getModelText() | length() (line count) | getLine(i)
+//   line.getModelText() | length() | hasLineMarker()
+//   zone.pointToOffset({line, offset})  /  zone.offsetToPoint(flat)
+//   selection.getSelection() -> range.start/end + toPosition() -> {zoneId, start, len}
+//   selection.setSelection({start, len, zoneId}) -> the host's own flat -> point conversion,
+//       then `fixRangePoint`'s clamp (offset capped at getModelText().length - 1)
+//   insertData(text) -> ONE changeset at that selection
+//
+// Two shapes are served, because the clamp makes them behave differently and only measurement
+// can say which one the real composer uses:
+//   /larkmodel           every line carries its terminator (the measured shape: 11-character
+//                        three-line document, host position 11 = last line offset 3)
+//   /larkmodel?noEol     the last line has no terminator, so "one past the end" is not a legal
+//                        model position and the driver must refuse rather than shorten a range
+const LARK_MODEL_HOST = `<!doctype html>
+<meta charset="utf-8">
+<style>#editor{width:520px;min-height:100px;padding:12px 14px;outline:none}
+#editor .ace-line{min-height:1.4em}</style>
+<div class="lark-chat-composer"><div id="editor" contenteditable="true"></div></div>
+<script type="module">
+  const el = document.getElementById("editor");
+  const { attach, larkDriver, larkModelMap } = await import("/src/entry.js");
+  const q = new URLSearchParams(location.search);
+  const eolLast = !q.has("noEol");
+  const zoneId = "zone-a";
+  window.driverLog = [];
+
+  // ---- the host's document: lines, each carrying its own terminator ----------
+  let lines = ["alpha beta gamma", "delta"];
+  const term = (i) => i < lines.length - 1 || eolLast;
+  const lineLen = (i) => lines[i].length + (term(i) ? 1 : 0);
+  const modelText = () => lines.map((t, i) => t + (term(i) ? "\\n" : "")).join("");
+  const starts = () => { const out = []; let acc = 0; for (let i = 0; i < lines.length; i++) { out.push(acc); acc += lineLen(i); } return out; };
+  const lineObj = (i) => ({
+    getModelText: () => lines[i] + (term(i) ? "\\n" : ""),
+    length: () => lineLen(i),
+    hasLineMarker: () => false,
+  });
+
+  // offsetToPoint / pointToOffset, as shipped: a flat position that lands on a line's end
+  // belongs to the NEXT line at offset 0, and the absolute end lands on the last line.
+  const offsetToPoint = (flat) => {
+    if (flat === null || flat < 0) return { zoneId, line: 0, offset: 0 };
+    const st = starts();
+    for (let i = 0; i < lines.length; i++) {
+      const end = st[i] + lineLen(i);
+      if (flat <= end) {
+        if (flat === end && i < lines.length - 1) return { zoneId, line: i + 1, offset: 0 };
+        return { zoneId, line: i, offset: flat - st[i] };
+      }
+    }
+    return { zoneId, line: lines.length - 1, offset: lineLen(lines.length - 1) };
+  };
+  const pointToOffset = (p) => {
+    if (!p || p.line < 0 || p.line >= lines.length) return null;
+    return starts()[p.line] + p.offset;
+  };
+  // fixRangePoint, as shipped: line clamped into range, offset capped at len - 1, and 0 stays
+  // 0 on a line with no marker. This is the clamp that can shorten a range by one.
+  const fixPoint = (p) => {
+    const last = lines.length - 1;
+    let line = Math.max(0, p.line);
+    let offset = p.offset;
+    if (line > last) { line = last; offset = lineObj(last).getModelText().length - 1; }
+    offset = Math.min(lineObj(line).getModelText().length - 1, offset);
+    if (offset <= 0) offset = 0;
+    return { zoneId, line, offset };
+  };
+
+  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint };
+
+  // ---- the selection: the host's own, not the DOM's ------------------------
+  let sel = { start: { zoneId, line: 0, offset: 0 }, end: { zoneId, line: 0, offset: 0 } };
+  const selection = {
+    getSelection() {
+      const r = sel;
+      return {
+        start: r.start, end: r.end,
+        toPosition() {
+          const a = pointToOffset(r.start), b = pointToOffset(r.end);
+          return { zoneId, start: a, len: Math.max(0, b - a) };
+        },
+        isCollapsed() { return this.toPosition().len === 0; },
+      };
+    },
+    // The host converts the FLAT range itself, then clamps both ends. Nothing is projected
+    // onto the DOM: that translation is what landed every cross-line endpoint one early.
+    setSelection(input, force) {
+      const a = offsetToPoint(input.start);
+      const b = offsetToPoint(input.start + input.len);
+      sel = { start: fixPoint(a), end: fixPoint(b) };
+      if (force) paint();
+      return true;
+    },
+    updateBrowserSelection() { paint(); },
+  };
+
+  // ---- apply one changeset, then repaint (including the empty tail blocks) --
+  const paint = () => {
+    el.textContent = "";
+    for (const t of lines) {
+      const d = document.createElement("div");
+      d.className = "ace-line";
+      if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
+      el.appendChild(d);
+    }
+    // Lark keeps one or two EMPTY trailing blocks; they are layout, not document.
+    for (let i = 0; i < 2; i++) {
+      const d = document.createElement("div");
+      d.className = "ace-line";
+      d.appendChild(document.createElement("br"));
+      el.appendChild(d);
+    }
+    try {
+      const caret = pointToOffset(sel.start);
+      const block = el.children[sel.start.line];
+      const node = block && block.firstChild && block.firstChild.nodeType === 3 ? block.firstChild : null;
+      const r = document.createRange();
+      if (node) r.setStart(node, Math.min(sel.start.offset, node.data.length)); else r.setStart(block || el, 0);
+      r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    } catch (e) { /* best effort, the model is the truth */ }
+  };
+
+  const apply = (start, del, insert) => {
+    const flat = modelText();
+    const next = flat.slice(0, start) + String(insert || "") + flat.slice(start + del);
+    lines = next.split("\\n");
+    if (next.endsWith("\\n")) lines.pop();
+    if (!lines.length) lines = [""];
+    const p = fixPoint(offsetToPoint(Math.min(start + String(insert || "").length, modelText().length)));
+    sel = { start: p, end: p };
+    paint();
+  };
+
+  const contentState = { getZoneState: (id) => (id === zoneId ? zone : null) };
+  const host = {
+    editor: { selection },
+    insertData(text) {
+      const p = selection.getSelection().toPosition();
+      apply(p.start, p.len, text === undefined ? "" : String(text));
+      window.driverLog.push("insertData");
+    },
+    getContentState: () => contentState,
+    getText: () => modelText(),
+    setText(t) {
+      const s = String(t || "");
+      lines = s.split("\\n");
+      if (s.endsWith("\\n")) lines.pop();
+      if (!lines.length) lines = [""];
+      sel = { start: { zoneId, line: 0, offset: 0 }, end: { zoneId, line: 0, offset: 0 } };
+      paint();
+    },
+  };
+  el["__reactFiber$fixture"] = { stateNode: host, return: null };
+
+  // The DOM -> model direction the host really has, used only by the last-resort path: the
+  // selection is pulled in on the selectionchange event, so a projection is invisible until
+  // that event fires.
+  const flatFromDom = () => {
+    const s = getSelection();
+    if (!s.rangeCount) return null;
+    const r = s.getRangeAt(0);
+    const blockOf = (n) => { while (n && n.parentNode !== el) n = n.parentNode; return n; };
+    const at = (n, off) => {
+      const b = blockOf(n);
+      if (!b) return null;
+      const idx = Array.prototype.indexOf.call(el.children, b);
+      if (idx < 0 || idx >= lines.length) return null;
+      const pre = lines.slice(0, idx).join("\\n").length + (idx ? 1 : 0);
+      return pre + Math.min(off, lines[idx].length);
+    };
+    const a = at(r.startContainer, r.startOffset), b = at(r.endContainer, r.endOffset);
+    return a === null || b === null ? null : { start: a, end: b };
+  };
+  document.addEventListener("selectionchange", () => {
+    const f = flatFromDom();
+    if (!f) return;
+    sel = { start: fixPoint(offsetToPoint(f.start)), end: fixPoint(offsetToPoint(f.end)) };
+  });
+
+  globalThis.__larkVimCfg = { driverEdits: !q.has("inert") };
+  paint();                                  // the fixture starts with a document, like a real one
+  window.handle = attach(el, { editorUrl: "", driver: larkDriver });
+  window.editor = el;
+  window.driver = larkDriver;
+  window.setLines = (arr) => { host.setText(arr.join("\\n")); };
+  window.modelText = () => modelText();
+  window.readDriver = () => larkDriver.read(el);
+  window.map = () => larkModelMap(el);
+  // The stale-model witness: the model moves, the DOM does not. Measured on the real composer
+  // after opening a chat, where the model can still hold the previous draft.
+  window.makeStale = () => { lines = ["stale draft"]; };
+  window.ready = true;
+</script>`;
+
 function serve() {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0]);
-    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/larkdriver", "/larktrail", "/adopt"].includes(url)) {
+    if (["/", "/ce", "/model", "/reverting", "/normalizing", "/padded", "/sealed", "/keysonly", "/note", "/silent", "/silent-reflow", "/blocks", "/reattach", "/driver", "/larkdriver", "/larktrail", "/larkmodel", "/adopt"].includes(url)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(url === "/model" ? MODEL_HOST : url === "/reverting" ? REVERTING_HOST
         : url === "/normalizing" ? NORMALIZING_HOST
@@ -599,6 +804,7 @@ function serve() {
         : url === "/driver" ? DRIVER_HOST
         : url === "/larkdriver" ? LARK_DRIVER_HOST
         : url === "/larktrail" ? LARK_TRAIL_HOST
+        : url === "/larkmodel" ? LARK_MODEL_HOST
         : url === "/adopt" ? ADOPT_HOST : PAGE);
       return;
     }
@@ -1485,6 +1691,102 @@ async function main() {
       check("...and the status line says the host refused it",
         await evaluate(nPage, `(document.querySelector(".jsbarevi-line") || {}).className.includes("error")`), true);
       try { nPage.close(); } catch { /* ignore */ }
+    }
+
+    // ---- the Lark driver in the host's OWN coordinate space --------------------
+    //
+    // The seam's whole claim is that "our document" and "their document" stop being two
+    // objects: every offset is a point in the host's model, and a range is handed to the host
+    // as `{start, len, zoneId}` so its own `offsetToPoint` does the conversion. These cases run
+    // against a fixture that implements that model as shipped (see LARK_MODEL_HOST), so the
+    // shapes that failed for nine versions — a cross-line delete ending on a line start, and
+    // the paragraph break — are pinned with their real arithmetic rather than a flat string.
+    {
+      const mPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel`);
+      await waitFor(mPage, "!!window.ready", 10000);
+      await evaluate(mPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("read is the host's document, not the DOM's padded block list",
+        await evaluate(mPage, "window.readDriver()"), "alpha beta gamma\ndelta");
+      check("...while the DOM still carries Lark's empty trailing blocks",
+        await evaluate(mPage, `window.editor.children.length`), 4);
+      // The map the live probe reports: the ruler itself, so an off-by-one has numbers.
+      check("the model map exposes lines with their own offsets",
+        await evaluate(mPage, `window.map().lines.map(l => [l.len, l.start, l.end])`),
+        [[17, 0, 16], [6, 17, 22]]);
+
+      // A cross-line delete whose END sits on a line start. Measured 2026-12-11 in the live
+      // host: the DOM projection turned `{start 4, len 4}` into `{start 4, len 5}` and the
+      // driver refused. In the model's own space it is exactly expressible.
+      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"])`);
+      check("a cross-line delete through the host's own range is accepted",
+        await evaluate(mPage, `window.driver.deleteRange(window.editor, 4, 8)`), true);
+      check("...and removes exactly those characters",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nccc");
+      check("...through the host's own changeset, not the DOM",
+        await evaluate(mPage, `window.driverLog.includes("insertData")`), true);
+
+      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"])`);
+      check("a cross-line replace deletes", await evaluate(mPage, `window.driver.deleteRange(window.editor, 4, 7)`), true);
+      check("...and inserts at the same point", await evaluate(mPage, `window.driver.insertTextAt(window.editor, 4, "XY")`), true);
+      check("...leaving exactly the intended document",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nXY\nccc");
+
+      // o/O: one newline at the anchor, and the settled document is exactly "the text plus one
+      // newline". This is the measurement the gesture was taken out of service for.
+      await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"])`);
+      check("o/O inserts one break through the model",
+        await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...and the settled document is the text plus exactly one newline",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nbbb");
+      await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = false; window.setLines(["aaabbb"])`);
+      check("with breakEdits off o/O is refused, not faked",
+        await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
+      check("...and the document is untouched",
+        await evaluate(mPage, "window.readDriver()"), "aaabbb");
+
+      // A stale model must never take the edit: the DOM is what the user can see.
+      await evaluate(mPage, `window.setLines(["aaa","bbb","ccc"]); window.makeStale()`);
+      const beforeStale = await evaluate(mPage, "window.readDriver()");
+      check("a stale model is not trusted for a read",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nbbb\nccc");
+      check("a stale model refuses the edit instead of writing into it",
+        await evaluate(mPage, `window.driver.deleteRange(window.editor, 0, 3)`), false);
+      check("...and nothing moved", await evaluate(mPage, "window.readDriver()"), beforeStale);
+      try { mPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // The deployed default: the name resolves, the model path is off, and the driver IS the
+      // default one — so a payload cannot change a composer by naming it.
+      const iPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?inert`);
+      await waitFor(iPage, "!!window.ready", 10000);
+      await evaluate(iPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(iPage, `window.setLines(["aaa","bbb","ccc"])`);
+      const inert = await evaluate(iPage, `window.driver.deleteRange(window.editor, 4, 7)`);
+      check("an inert model path is the default driver", inert, true);
+      check("...which does not use the host's changeset",
+        await evaluate(iPage, `window.driverLog.includes("insertData")`), false);
+      try { iPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // A model whose last line has NO terminator: the host cannot express "one past the last
+      // character", so the clamp shortens a range that ends there. The driver must refuse that
+      // shape rather than silently eating a character — which is exactly why the clamp is
+      // checked and not assumed. (The live map settles which shape the real composer uses.)
+      const nPage2 = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?noEol`);
+      await waitFor(nPage2, "!!window.ready", 10000);
+      await evaluate(nPage2, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(nPage2, `window.setLines(["aaa","bbb","ccc"])`);
+      check("a range the host cannot express is refused",
+        await evaluate(nPage2, `window.driver.deleteRange(window.editor, 10, 11)`), false);
+      check("...and the last character survives",
+        await evaluate(nPage2, "window.readDriver()"), "aaa\nbbb\nccc");
+      check("...while an expressible cross-line range still lands",
+        await evaluate(nPage2, `window.driver.deleteRange(window.editor, 4, 8)`), true);
+      check("...exactly", await evaluate(nPage2, "window.readDriver()"), "aaa\nccc");
+      try { nPage2.close(); } catch { /* ignore */ }
     }
 
     // o / O: the host owns the paragraph break, and the model path must not fake it. A

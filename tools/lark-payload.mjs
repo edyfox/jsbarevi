@@ -51,6 +51,9 @@ const DEFAULT_CONFIG = {
   // true, so naming it here cannot change what the composer does today.
   driver: "lark",
   driverEdits: false,
+  // o/O through the model. Off until a live battery run says one break produces exactly the
+  // text plus one newline (see docs/DECISIONS.md, 0.12.0).
+  breakEdits: false,
   // Measure the edit path in the live host (F10, or "auto" on first focus). Mutates the
   // composer, so it refuses to run on a composer that already has text in it.
   probeEdits: false,
@@ -319,6 +322,16 @@ function main() {
     }));
     if (!host || typeof host.insertData !== "function") return;
 
+    // THE RULER. The driver now reads AND writes in the host's own coordinate space, so the one
+    // thing a live run must report first is that space itself: the zone's text (and whether its
+    // last line carries a terminator), each line's length and offsets, and the host's current
+    // position. Every "off by one" of 2026-12-11 was a disagreement about this, so it is
+    // measured instead of inferred.
+    try {
+      var map = globalThis.jsbareviHostModel ? globalThis.jsbareviHostModel(el) : null;
+      if (map) probeReport("lark-model-map", JSON.stringify(map).slice(0, 900));
+    } catch (e) { probeReport("lark-model-map", "threw: " + String(e && e.message || e)); }
+
     // The DOM is the oracle, NOT host.getText(): the first live run returned an EMPTY
     // string (a lone newline) from getText() while the composer held a 23-character draft,
     // so the model text is zone-scoped and cannot judge anything. Empty lines in the DOM
@@ -434,12 +447,18 @@ function main() {
       { name: "delete-first-line-with-terminator", want: "ccc", go: function () {
         driver.deleteRange(el, 0, 4);
       } },
-      // the structural case o/O uses, on a fresh single line
+      // the structural case o/O uses, on a fresh single line. The gesture is out of service in
+      // production until a live run proves it (breakEdits), so the battery turns the switch on
+      // for THIS step only and back off again: the measurement must go through the real function,
+      // and it must not leave the composer's behaviour changed behind it.
       { name: "seed-one-line", want: "aaabbb", go: function () {
         select(0, 4000); sync(); host.insertData("aaabbb");
       } },
       { name: "paragraph-end-of-line", want: "aaa" + NL + "bbb", go: function () {
-        driver.insertParagraphAt(el, 3);
+        var cfg = globalThis.__larkVimCfg || (globalThis.__larkVimCfg = {});
+        var was = cfg.breakEdits;
+        cfg.breakEdits = true;
+        try { driver.insertParagraphAt(el, 3); } finally { cfg.breakEdits = was; }
       } },
       // restore: whole-document write first (no range rounding), then trim anything past the
       // saved length. The previous run left a trailing blank line, which is why.
