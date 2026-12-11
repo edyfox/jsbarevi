@@ -1750,3 +1750,50 @@ grep -ao "jsbarevi lark [0-9.]*+[a-f0-9]*"        # the Lark payload inside the 
 A page-world payload declares its own identity (`globalThis.jsbareviHarness = {name, version,
 engine}`) before the shared bundle loads; that is the only thing the shared code reads, and it is
 what makes one bundle report the right harness in a host that is not the extension.
+
+## The harnesses are separate ARTIFACTS, not one bundle with switches (2026-12-12)
+
+The reporter's point, and it is the correct one: there is no reason to compile Lark code into the
+Chrome extension, and no reason to inject the extension's content script into a hacked Lark binary.
+Both were true on the day it was said, measured on the built files:
+
+```
+LARK code in the EXTENSION bundle     __larkVimCfg 2 · larkDriver 3 · hostEditorOf 5
+                                     insertEnter 3 · modelOnly 3 · lineOpenBlocked 3
+EXTENSION code in the LARK payload   sitePatterns 2 · isExcluded 2 · chrome.runtime 1 · escape-blocker 1
+```
+
+Two causes, both structural:
+
+1. `extension/src/content.js` imports `larkDriver` (to resolve `jsbareviDriverName`) and
+   `src/entry.js` re-exports it, so the extension bundle carries the whole model-space machinery
+   for a host that does not have it.
+2. `tools/lark-payload.mjs` builds by calling `build-extension.mjs` and inlining its `content.js`,
+   so the extension's deny list, `chrome.*` wiring and escape-blocker ship inside every Lark patch.
+
+Why it matters beyond tidiness: shipping Lark code in the extension means the store version carries
+a harness the extension cannot serve; inlining the extension into a hacked binary means
+extension-only decisions (site deny list, reviewable store artifact) ride along into a build nobody
+reviews. A `driver.modelOnly?.()` gate inside a shared adapter is the same mistake one layer down —
+a switch that exists only because the two harnesses were one artifact.
+
+**Target shape — one entry point per harness, sharing only the engine and the host-free adapters:**
+
+```
+src/engine/                      shared, host-free, unchanged
+src/adapters/                    shared primitives (caret, keys, theme, highlight, session)
+src/adapters/contenteditable.js  the DOM-owned adapter: no Lark checks of any kind
+src/adapters/lark-driver.js      the Lark write path (moves under harness/lark/)
+
+harness/extension/entry.js       extension composition: gate, settings, deny list, domDriver,
+                                 popup/background wiring
+harness/lark/entry.js            Lark composition: its gate, its beacon, its driver, its probe
+```
+
+Each entry owns its own decisions and imports nothing from the other. Shared code contains ZERO
+host-name checks; a harness-specific behaviour is expressed by which modules the entry composes.
+
+**Enforcement landed now** (`tools/check-separation.mjs`, `npm run check:separation`): it reads the
+BUILT artifacts and reports which foreign identifiers are present. `--strict` exits non-zero, and is
+the state the build must reach; today it prints the punch list above. The split itself is the next
+task, guarded by the 205 contenteditable + 26 payload tests.

@@ -35,7 +35,9 @@
     "store:version": "node tools/store-version.mjs",
     "bump:engine": "node tools/bump-harness.mjs engine",
     "bump:extension": "node tools/bump-harness.mjs extension",
-    "bump:lark": "node tools/bump-harness.mjs lark"
+    "bump:lark": "node tools/bump-harness.mjs lark",
+    "check:separation": "node tools/check-separation.mjs",
+    "check:separation:strict": "node tools/check-separation.mjs --strict"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
