@@ -626,14 +626,35 @@ export const larkDriver = {
   insertParagraphAt(el, offset) {
     if (modelOn()) {
       if (config().breakEdits !== true) return false;
-      const before = readText(el);
-      const ok = applyRange(el, offset, offset, "\n");
-      const after = ok ? readText(el) : before;
+      const zone = zoneOf(el);
+      // MODEL ONLY. A break is structural: the host can accept the changeset and still end up
+      // with a different document (measured 2026-12-11, `ourLines 7` vs `hostLines 6`, blank
+      // lines in two places). Verifying that against `read` would fall back to the DISPLAY when
+      // the two rulers disagree, which is exactly the trap the gesture was banned for: the
+      // screen looks right while the model is corrupt. So: no model, no break.
+      const raw = zone ? modelTextOf(zone) : null;
+      if (!zone || raw === null || !agreesWith(zone, raw, dom.getFlatText(el))) return false;
+      const table = markerTable(zone, raw);
+      const before = table.visible;
       const want = before.slice(0, offset) + "\n" + before.slice(offset);
-      // Report what the break became, always: this is the measurement that decides whether the
-      // gesture comes back, so it must not be inferred from a screenshot.
-      reportBreak({ fixed: after === want ? "ok" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
-      return after === want;
+      const ok = applyRange(el, offset, offset, "\n");
+      if (!ok) { reportBreak({ fixed: "refused", offset }); return false; }
+      const zoneNow = zoneOf(el);
+      const after = zoneNow ? (() => { const r = modelTextOf(zoneNow); if (r === null) return null; const t = markerTable(zoneNow, r); return t.visible; })() : null;
+      if (after === want) {
+        reportBreak({ fixed: "ok", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
+        return true;
+      }
+      // THE HOST PRODUCED A DIFFERENT DOCUMENT. Put the model back where it was, through the
+      // model, before anything else touches this field - "content looks right" is not a verdict.
+      let restored = false;
+      try {
+        if (typeof zoneNow?.host?.setText === "function") { zoneNow.host.setText(before); }
+        const check = modelTextOf(zoneOf(el) || zoneNow) || null;
+        restored = check !== null && markerTable(zoneOf(el) || zoneNow, check).visible === before;
+      } catch { restored = false; }
+      reportBreak({ fixed: restored ? "mismatch-restored" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: String(after).slice(0, 60) });
+      return false;
     }
     const snapshot = () => dom.getFlatText(el);
     const now = snapshot();

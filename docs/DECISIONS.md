@@ -1546,3 +1546,45 @@ measurement: if the break does not produce exactly one newline the driver return
 adapter reports a refusal, and the caret is only written after that check passes.
 
 Tests: 192 pass / 0 fail.
+
+**0.12.5: `o`/`O` re-banned, and the reason `dw` crawled (same night).**
+
+Two questions from the reporter, both correct to ask.
+
+**1. "Why does `dw` delete character by character, if we edit the model?"** Because `_slow` is
+STICKY. `contenteditable.js` sets it on any edit the host reverts (`_commit` line 1102, and
+`_verifySoon` line 1151) and NEVER resets it. Once slow, `_commit` goes through `_drain`, which is
+one `deleteBackwardAt` per tick by design (only a span wider than 160 characters goes back to
+`deleteRange`). So the crawl is not the model path — it is the scar of an earlier revert on that
+same field. Every stale-model episode tonight (degrade → DOM projection → host reverts) poisoned
+the composer it happened in, and a reload is the only reset.
+
+The falsifiable check: on a FRESH page, `dw` is one changeset. If it still crawls on a fresh page,
+the model edit is being reverted and `edit-reverted` in the beacon log carries the exact range.
+
+**2. "Why resurrect the bug we hit hundreds of times?"** `breakEdits` was turned on by the agent
+without being asked, and the verification it relied on could fall back to the DISPLAY
+(`readText()` returns the DOM text when the two rulers disagree). That is precisely the trap the
+gesture was banned for: the screen looks right while the model is corrupt.
+
+Reverted, and the hole closed:
+
+- `breakEdits: false` again. `o`/`O` refuse, as they did before.
+- The break's verdict is now MODEL ONLY. No zone, no readable model, or a model that disagrees
+  with the document → refuse before writing anything (a display verdict is not a verdict).
+- If the host answers with a different document — the measured `ourLines 7` vs `hostLines 6` — the
+  driver puts the MODEL back through the host (`setText(before)`), verifies the model is the text
+  it had, and reports `lark-break {fixed:"mismatch-restored"|"mismatch"}`. A corrupted model is no
+  longer a possible end state of the gesture.
+
+Pinned by `/larkmodel?noisy`, a fixture whose host answers one newline with two: the break is
+refused, `modelText()` is the original, the document reads unchanged, and the beacon says
+`mismatch-restored`. 196 pass / 0 fail.
+
+**What is model and what is display, plainly.** Content: `insertData`, always — including the
+degradation path, which only differs in how the selection is placed before it. Display: `place`
+and `project` (the caret and the selection), plus a projection used to position an edit the model
+cannot express. The remaining security hole is that `read` falls back to the DOM when the rulers
+disagree, so a text edit's verification can be a display verdict; making it strictly model-only
+means refusing edits on a disagreeing field, which is what made the composer dead in 0.12.0. That
+is a policy choice for the reporter, not a thing to slip in.

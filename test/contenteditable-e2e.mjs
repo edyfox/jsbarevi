@@ -618,6 +618,10 @@ const LARK_MODEL_HOST = `<!doctype html>
   // shape that refused every edit for one evening (marker: true, model 23 chars vs field 21).
   const markerOn = q.has("marker");
   const isMarker = (i) => markerOn && i === 0;
+  // A host that answers one newline with TWO, i.e. a different document than the one asked for.
+  // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
+  // a verdict on the MODEL, not on the screen.
+  const noisy = q.has("noisy");
   const zoneId = "zone-a";
   window.driverLog = [];
 
@@ -766,7 +770,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     editor: { selection },
     insertData(text) {
       const p = selection.getSelection().toPosition();
-      apply(p.start, p.len, text === undefined ? "" : String(text));
+      const body = noisy && String(text) === "\\n" ? "\\n\\n" : (text === undefined ? "" : String(text));
+      apply(p.start, p.len, body);
       window.driverLog.push("insertData");
     },
     getContentState: () => contentState,
@@ -1889,6 +1894,25 @@ async function main() {
         await evaluate(kPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("caret-ok"))`), true);
       check("...with the document untouched", await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
       try { kPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // THE BAN, pinned. A host that answers one newline with two produces a different document;
+      // the screen can look fine while the model is wrong, so the verdict has to come from the
+      // model and the model has to be put back. This is the case o/O was taken out of service for.
+      const qPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?noisy`);
+      await waitFor(qPage, "!!window.ready", 10000);
+      await evaluate(qPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(qPage, `globalThis.__larkVimCfg.breakEdits = true; window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("a break the host turns into a different document is refused",
+        await evaluate(qPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
+      check("...the HOST's model is put back, not just the screen",
+        await evaluate(qPage, "window.modelText()"), "aaabbb\n");
+      check("...and the document reads as it did before the gesture",
+        await evaluate(qPage, "window.readDriver()"), "aaabbb");
+      check("...and it says that it restored",
+        await evaluate(qPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("mismatch-restored"))`), true);
+      try { qPage.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last
