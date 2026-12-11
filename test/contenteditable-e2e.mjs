@@ -668,7 +668,7 @@ const LARK_MODEL_HOST = `<!doctype html>
     return { zoneId, line, offset };
   };
 
-  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint, getContainer: () => el };
+  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint, getContainer: () => liveRoot };
 
   // A SECOND zone, rendered somewhere else (a quoted/reply area, in the real composer). The
   // selection can be sitting in it while the user types in this field — which is how every edit
@@ -722,28 +722,33 @@ const LARK_MODEL_HOST = `<!doctype html>
   };
 
   // ---- apply one changeset, then repaint (including the empty tail blocks) --
+  //
+  // liveRoot is the node the host is CURRENTLY rendering. Lark may drop a tree it considers
+  // inconsistent and build a new one (see window.detachNode); the model does not move with it, and
+  // nothing may be written into the discarded tree.
+  let liveRoot = el;
   const paint = () => {
-    el.textContent = "";
+    liveRoot.textContent = "";
     for (const t of lines) {
       const d = document.createElement("div");
       d.className = "ace-line";
       if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
-      el.appendChild(d);
+      liveRoot.appendChild(d);
     }
     // Lark keeps one or two EMPTY trailing blocks; they are layout, not document.
     for (let i = 0; i < 2; i++) {
       const d = document.createElement("div");
       d.className = "ace-line";
       d.appendChild(document.createElement("br"));
-      el.appendChild(d);
+      liveRoot.appendChild(d);
     }
     try {
       const caret = pointToOffset(sel.start);
-      const block = el.children[sel.start.line];
+      const block = liveRoot.children[sel.start.line];
       const node = block && block.firstChild && block.firstChild.nodeType === 3 ? block.firstChild : null;
       const r = document.createRange();
       const markerOff = isMarker(sel.start.line) ? 1 : 0;
-      if (node) r.setStart(node, Math.min(Math.max(0, sel.start.offset - markerOff), node.data.length)); else r.setStart(block || el, 0);
+      if (node) r.setStart(node, Math.min(Math.max(0, sel.start.offset - markerOff), node.data.length)); else r.setStart(block || liveRoot, 0);
       r.collapse(true);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
     } catch (e) { /* best effort, the model is the truth */ }
@@ -794,11 +799,11 @@ const LARK_MODEL_HOST = `<!doctype html>
     const s = getSelection();
     if (!s.rangeCount) return null;
     const r = s.getRangeAt(0);
-    const blockOf = (n) => { while (n && n.parentNode !== el) n = n.parentNode; return n; };
+    const blockOf = (n) => { while (n && n.parentNode !== liveRoot) n = n.parentNode; return n; };
     const at = (n, off) => {
       const b = blockOf(n);
       if (!b) return null;
-      const idx = Array.prototype.indexOf.call(el.children, b);
+      const idx = Array.prototype.indexOf.call(liveRoot.children, b);
       if (idx < 0 || idx >= lines.length) return null;
       const pre = lines.slice(0, idx).join("\\n").length + (idx ? 1 : 0);
       return pre + Math.min(off, lines[idx].length);
@@ -841,6 +846,20 @@ const LARK_MODEL_HOST = `<!doctype html>
   // The stale-model witness: the model moves, the DOM does not. Measured on the real composer
   // after opening a chat, where the model can still hold the previous draft.
   window.makeStale = () => { lines = ["stale draft"]; };
+  // LARK DROPS THE RENDERED TREE AND BUILDS A NEW ONE. The model does not move; the node the
+  // adapter was attached to does. Everything after this must go through the model and nothing may
+  // be written into the discarded tree.
+  window.detachNode = () => {
+    const parent = el.parentNode;
+    el.remove();
+    const fresh = document.createElement("div");
+    fresh.id = "editor-live";
+    fresh.setAttribute("contenteditable", "true");
+    if (parent) parent.appendChild(fresh);
+    liveRoot = fresh;
+    paint();
+  };
+  window.deadText = () => el.textContent;
   // Put the HOST's selection in the other zone, as a composer with a quoted/reply area can.
   window.selectOtherZone = () => {
     sel = { start: { zoneId: "zone-b", line: 0, offset: 0 }, end: { zoneId: "zone-b", line: 0, offset: 0 } };
@@ -1913,6 +1932,33 @@ async function main() {
       check("...and it says that it restored",
         await evaluate(qPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("mismatch-restored"))`), true);
       try { qPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // LARK DROPS THE RENDERED TREE. The model is the truth and the DOM is only a representation,
+      // so after this the adapter holds a discarded node: reads must come from the model, edits
+      // must land in the model, and nothing may be written into the dead tree (that is the
+      // duplicated edit box Lark does not acknowledge).
+      const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel`);
+      await waitFor(dPage, "!!window.ready", 10000);
+      await evaluate(dPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(dPage, `window.setLines(["aaa","bbb","ccc"]); window.detachNode(); window.reports.length = 0`);
+      check("the discarded node is reported, not trusted",
+        await evaluate(dPage, "window.map().nodeLive"), false);
+      // The host renders a NEW tree for new content; the dead one keeps the old text. A read that
+      // fell back to the node would return the old draft.
+      await evaluate(dPage, `window.setLines(["new","text"])`);
+      check("the model is the document once the node is gone",
+        await evaluate(dPage, "window.readDriver()"), "new\ntext");
+      check("an edit still lands through the model",
+        await evaluate(dPage, `window.driver.deleteRange(window.editor, 0, 4)`), true);
+      check("...and the discarded tree was not written to",
+        await evaluate(dPage, "window.deadText()"), "aaabbbccc");
+      check("...nor did the driver fall back to a projection",
+        await evaluate(dPage, `window.reports.some(r => r.startsWith("lark-range|"))`), false);
+      check("...while the live document has the edit",
+        await evaluate(dPage, "window.modelText()"), "text\n");
+      try { dPage.close(); } catch { /* ignore */ }
     }
     {
       // A model whose last line has NO terminator: the host cannot express "one past the last

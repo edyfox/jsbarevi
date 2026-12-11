@@ -1639,3 +1639,32 @@ lark-model-map {…,"structural":{"keys":N,"hits":["…+enter+marker+retain"]},"
 Nothing changed in behaviour: `breakEdits` stays false, `o`/`O` still refuse, and this release only
 adds the read-only discovery so the next run answers the reachability question instead of arguing
 about it.
+
+**0.12.7: the model is the truth, the node is only a representation (same night).**
+
+The reporter stated the host's contract precisely: Lark's in-memory document is the truth, the DOM
+is a representation of it, and when the host detects an inconsistency it may **drop the rendered
+tree and build a new one**. A hack that writes into the discarded tree gets a duplicated edit box
+Lark does not acknowledge: the change goes somewhere nobody reads, and the visible editor never
+moves. That is a correctness rule, not a preference, so it is now enforced in the driver.
+
+- **`nodeLive(node)`** (`isConnected` + `document.contains`) gates EVERY DOM write: `place`,
+  `placeExact`'s fallback, and the projection path. A dead node gets no write, ever — that is the
+  duplicate-box maker.
+- **The model is read directly when the node is dead** (`blind: true`). A detached tree still
+  returns its old text, so falling back to it would resurrect a draft; the host's own priority says
+  the model is right.
+- **Zone ranking prefers a LIVE container.** A stale zone whose `getContainer()` is a discarded
+  node still looks like an exact match; it must never outrank a live one. (Found by the new test —
+  the first version picked the dead zone and returned the wrong document.)
+- **No DOM path at all when the node is dead**: an edit either lands in the model or is refused
+  with `lark-range {why:"node-stale"}`.
+
+Pinned by `/larkmodel` + `window.detachNode()`, which throws the rendered tree away and builds a
+fresh one exactly as described: the map reports `nodeLive:false`, reads come from the model, an
+edit lands through the model, the discarded tree's text is **unchanged**, and no projection is
+attempted. 202 pass / 0 fail.
+
+This is also why the structural research (0.12.6) matters more than a caret fix: if `o`/`O` is
+going to exist, it has to be `insertEnter() + insertLineMarker(attrs)` in the model, because a
+representation-level break is exactly the thing the host is free to drop.

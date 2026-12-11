@@ -171,10 +171,10 @@ function zoneCandidates(content, host, node) {
   const out = [];
   const seen = new Set();
   const depth = (n) => { let d = 0; while (n) { d++; n = n.parentElement; } return d; };
-  const add = (id, rank, dist) => {
+  const add = (id, rank, dist, live) => {
     if (!id || seen.has(id)) return;
     seen.add(id);
-    out.push({ id, rank, dist });
+    out.push({ id, rank, dist, live: live !== false });
   };
   for (const id of zoneIdsOf(content)) {
     let state = null;
@@ -182,19 +182,22 @@ function zoneCandidates(content, host, node) {
     let root = null;
     try { root = state && typeof state.getContainer === "function" ? state.getContainer() : null; } catch { root = null; }
     if (!root) continue;
-    if (root === node) add(id, 0, 0);
-    else if (node.contains(root)) add(id, 1, depth(root) - depth(node));
-    else if (root.contains(node)) add(id, 1, depth(node) - depth(root));
+    // A container that is no longer in the document is a discarded representation: it is still a
+    // candidate, but it must never outrank one that is live.
+    const live = nodeLive(root);
+    if (root === node) add(id, 0, 0, live);
+    else if (node.contains(root)) add(id, 1, depth(root) - depth(node), live);
+    else if (root.contains(node)) add(id, 1, depth(node) - depth(root), live);
   }
   const sel = selectionOf(host);
   try {
     const range = sel && typeof sel.getSelection === "function" ? sel.getSelection() : null;
     const start = range && range.start;
-    if (start && start.zoneId) add(start.zoneId, 2, 0);
+    if (start && start.zoneId) add(start.zoneId, 2, 0, true);
   } catch { /* an unreadable selection is not a candidate */ }
   const cached = ZONES.get(node);
-  if (cached) add(cached, 3, 0);
-  return out.sort((a, b) => a.rank - b.rank || a.dist - b.dist);
+  if (cached) add(cached, 3, 0, true);
+  return out.sort((a, b) => (Number(b.live) - Number(a.live)) || (a.rank - b.rank) || (a.dist - b.dist));
 }
 
 const RANK_NAME = ["container", "near-container", "selection", "cached"];
@@ -317,6 +320,33 @@ function hostOffsetOf(table, offset) {
 }
 
 /**
+ * Is this node still the one the host is rendering?
+ *
+ * Lark treats its in-memory document as the truth and the DOM as a REPRESENTATION: when it detects
+ * an inconsistency it may drop the rendered tree and build a new one. Writing into the discarded
+ * tree is how a hack ends up with a duplicated edit box that Lark does not acknowledge - the
+ * content goes into a node nobody is reading, and the visible editor never changes.
+ *
+ * So every write asks this first. A dead node is not a target; the model is.
+ */
+function nodeLive(node) {
+  try { return !!(node && node.isConnected && globalThis.document && document.contains(node)); } catch { return false; }
+}
+
+/** The node the host is actually rendering for this zone, or null if it is not reachable. */
+function liveNodeOf(node, zone) {
+  if (nodeLive(node)) return node;
+  let root = null;
+  try { root = zone && zone.state && typeof zone.state.getContainer === "function" ? zone.state.getContainer() : null; } catch { root = null; }
+  if (root && nodeLive(root)) return root;
+  try {
+    const active = globalThis.document && document.activeElement;
+    if (active && nodeLive(active) && active.isContentEditable) return active;
+  } catch { /* ignore */ }
+  return null;
+}
+
+/**
  * The document as the buffer should see it, plus which ruler it came from.
  *
  * The model is preferred because it is the host's truth. BUT it can hold STALE text that
@@ -324,14 +354,23 @@ function hostOffsetOf(table, offset) {
  * repainted the previous draft over the new lines. So the two rulers must agree on the visible
  * text before the model is trusted; when they disagree the DOM is used, which is the text the
  * user can see. A marked line is not a disagreement: it is a documented one-character offset.
+ *
+ * When the node is not live there is nothing to compare against, and the host's own priority
+ * applies: the model is the truth. `blind: true` says so, and the adapter's verify still judges
+ * the text it gets back.
  */
 function readBoth(node) {
-  const domText = trimTrailingEmpties(dom.getFlatText(node));
-  if (!modelOn()) return { text: domText, zone: null, model: false, table: null };
+  const live = nodeLive(node);
+  const domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
+  if (!modelOn()) return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
   const zone = zoneOf(node);
-  if (!zone) return { text: domText, zone: null, model: false, table: null };
+  if (!zone) return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
   const raw = modelTextOf(zone);
-  if (raw === null) return { text: domText, zone: null, model: false, table: null };
+  if (raw === null) return { text: domText === null ? "" : domText, zone, model: false, table: null };
+  if (domText === null) {
+    const table0 = markerTable(zone, raw);
+    return { text: trimTrailingEmpties(table0.markers > 0 ? table0.visible : raw), zone, model: true, table: table0.markers > 0 ? table0 : null, blind: true };
+  }
   if (sameText(raw, domText)) return { text: trimTrailingEmpties(raw), zone, model: true, table: null };
   const table = markerTable(zone, raw);
   if (table.markers > 0 && sameText(table.visible, domText)) {
@@ -435,8 +474,16 @@ function applyRange(node, from, to, text) {
   // every edit and the reporter verified `dw`/`x`/`dd`/`p` working on it, so "model disagrees"
   // means "be 0.11.12 for this commit", never "refuse". The range is checked against the host's
   // own position whenever the model CAN be trusted to judge it.
+  //
+  // ...but NEVER into a node the host may have discarded. Lark drops a rendered tree it considers
+  // inconsistent and builds a new one; a projection into the dead tree creates an edit box nobody
+  // reads. If the node is not live there is no DOM path at all, and this refuses.
   const host = hostEditorOf(node);
   if (!host) return false;
+  if (!nodeLive(node)) {
+    reportRange({ why: "node-stale", from, to, live: false });
+    return false;
+  }
   if (from !== to || body) {
     dom.projectRange(node, from, to);
     syncSelection();
@@ -542,7 +589,13 @@ export const larkDriver = {
   // synthetic `selectionchange` events per frame, which fought the user's own selection. A
   // caret is a hint to the host, not a claim that needs proving; the edit paths carry the
   // verification, where a wrong range actually costs text.
-  place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
+  place: (el, offset) => {
+    // Never write a caret into a node the host may have discarded: that is the duplicated edit box
+    // Lark does not acknowledge. A dead node is not a target; the model is (see `placeExact`).
+    if (!nodeLive(el)) return true;
+    dom.setCursorAt(el, offset);
+    return true;
+  },
   /**
    * The exact caret, in the host's own coordinates — used ONLY by the `o`/`O` gesture.
    *
@@ -557,16 +610,25 @@ export const larkDriver = {
    * behaves exactly as before.
    */
   placeExact(el, offset) {
-    if (!modelOn()) { reportBreak({ fixed: "caret-dom", why: "model-off" }); return dom.setCursorAt(el, offset); }
+    if (!modelOn()) {
+      if (!nodeLive(el)) return true;
+      reportBreak({ fixed: "caret-dom", why: "model-off" });
+      return dom.setCursorAt(el, offset);
+    }
     const ruler = readBoth(el);
     if (!ruler.model || !ruler.zone) {
+      if (!nodeLive(el)) return true;          // a dead node gets no DOM write, ever
       reportBreak({ fixed: "caret-dom", why: ruler.zone ? "no-agreement" : "no-zone", offset });
       return dom.setCursorAt(el, offset);
     }
     const table = ruler.table;
     const want = table ? hostOffsetOf(table, offset) : offset;
     const ok = setCaret(ruler.zone, want);
-    if (!ok) { reportBreak({ fixed: "caret-dom", why: "set-threw", offset, want }); return dom.setCursorAt(el, offset); }
+    if (!ok) {
+      if (!nodeLive(el)) return true;
+      reportBreak({ fixed: "caret-dom", why: "set-threw", offset, want });
+      return dom.setCursorAt(el, offset);
+    }
     // One beacon per gesture: what we asked for, and what the host says it has. This is the
     // measurement that settles o/O, so it must not be inferred from a screenshot.
     let got = null;
@@ -798,6 +860,8 @@ export function larkModelMap(node) {
     dom: domText === null ? null : JSON.stringify(domText).slice(0, 80),
     agree: ruler.model,
     markers: ruler.table ? ruler.table.markers : 0,
+    nodeLive: nodeLive(node),
+    blind: ruler.blind === true,
     modelVisible: JSON.stringify(ruler.text).slice(0, 80),
     structural,
     lineAttrs,
