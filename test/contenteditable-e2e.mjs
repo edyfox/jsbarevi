@@ -612,6 +612,21 @@ async function main() {
     await evaluate(page, "document.getElementById('editor').focus()");
     await sleep(150);
     check("the mode the field was left in is restored", await evaluate(page, "window.handle.engine.mode"), "INSERT");
+    // Leaving by leaving the WINDOW is a deliberate leave too, and it carries NO pointer
+    // event — measured 2026-12-11: a composer left in INSERT came back in NORMAL, because
+    // the old test was the pointer press alone.
+    await typeKeys(page, "i");
+    await sleep(80);
+    check("back in INSERT for the window case", await evaluate(page, "window.handle.engine.mode"), "INSERT");
+    await evaluate(page, `(() => {
+      window.dispatchEvent(new Event("blur"));          // the window lost focus
+      document.getElementById("editor").blur();         // ...and the field went with it
+    })()`);
+    await sleep(120);
+    await evaluate(page, "document.getElementById('editor').focus()");
+    await sleep(150);
+    check("a field left by leaving the WINDOW comes back the way it was left",
+      await evaluate(page, "window.handle.engine.mode"), "INSERT");
     await typeKeys(page, "<Esc>");
     check("an explicit Escape still wins over the restore", await evaluate(page, "window.handle.engine.mode"), "NORMAL");
     await evaluate(page, "document.getElementById('editor').blur()");

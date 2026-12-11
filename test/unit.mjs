@@ -3,6 +3,7 @@
 
 import { Engine, Mode } from "../src/engine/engine.js";
 import { THEMES, LIGHT_SWITCH, luminance, parseColor, themeFromColor } from "../src/adapters/theme.js";
+import { deliberateLeave } from "../src/adapters/focus-mode.js";
 
 let pass = 0, fail = 0;
 const eq = (name, got, want) => {
@@ -1137,6 +1138,25 @@ console.log("\n\x1b[1mnormal-mode keys the HOST must not perform\x1b[0m");
     eq(`...and it moved the caret left in ${mode}`, e.cursor, 2);
     eq(`...without changing the text in ${mode}`, e.text, "abcdef\n");
   }
+}
+
+console.log("\n\x1b[1mleaving a field: deliberate, or taken?\x1b[0m");
+{
+  const now = 1_000_000;
+  eq("a press outside the field is a leave",
+    deliberateLeave({ pointerAt: now - 50, pointerInside: false, now }), true);
+  eq("a press INSIDE the field is not",
+    deliberateLeave({ pointerAt: now - 50, pointerInside: true, now }), false);
+  eq("an old press is not the reason for this blur",
+    deliberateLeave({ pointerAt: now - 5000, pointerInside: false, now }), false);
+  eq("leaving the WINDOW is a leave, with no pointer at all",
+    deliberateLeave({ windowBlurAt: now - 120, now }), true);
+  eq("...but a stale window blur is not",
+    deliberateLeave({ windowBlurAt: now - 5000, now }), false);
+  eq("a key-driven blur is not a leave",
+    deliberateLeave({ now }), false);
+  eq("nothing recorded at all is not a leave",
+    deliberateLeave(), false);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

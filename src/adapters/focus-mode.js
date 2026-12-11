@@ -32,6 +32,32 @@ export function modeToReturn(engine) {
 }
 
 /**
+ * Did the field leave focus because the PERSON left it, or because something took it?
+ *
+ * Two shapes count as deliberate, and the second one has no pointer event at all:
+ *
+ *   * a press outside the field (another field, a button, the page itself);
+ *   * the whole WINDOW losing focus — clicking another app or another window, alt-tab,
+ *     browser chrome. Measured 2026-12-11: a composer left by clicking another window came
+ *     back in NORMAL although it was left in INSERT ("shouldn't it remain what it was"). The
+ *     old test was the pointer press alone, so a leave by leaving the window looked exactly
+ *     like a key-driven blur.
+ *
+ * NOT deliberate: a key-driven blur. That is usually another extension taking the Escape,
+ * and restoring INSERT there undoes what the user asked for. `handleEscape` clears the
+ * memory in that case anyway, so a real Escape still wins.
+ *
+ * `windowBlurAt` is a timestamp, not `document.hasFocus()`: a background TAB reports
+ * `hasFocus() === false` for its whole life, which would turn every programmatic blur in an
+ * unfocused tab into a deliberate leave — and would quietly falsify the tests that model a
+ * key-driven blur.
+ */
+export function deliberateLeave({ pointerAt = 0, pointerInside = false, windowBlurAt = 0, now = Date.now() } = {}) {
+  if (pointerAt && now - pointerAt < 400 && !pointerInside) return true;
+  return !!windowBlurAt && now - windowBlurAt < 500;
+}
+
+/**
  * Apply a remembered mode on focus. Returns true when it changed anything.
  *
  * Only NORMAL is upgraded, and never while a prompt owns the field: a `:`/`/` line in

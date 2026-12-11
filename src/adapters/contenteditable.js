@@ -28,7 +28,7 @@ import { BlockCaret } from "./caret.js";
 import { SelectionHighlight } from "./highlight.js";
 import { attachSession } from "./session.js";
 import { tokenFor, shiftMotionFor } from "./keys.js";
-import { modeToReturn, applyReturnedMode } from "./focus-mode.js";
+import { modeToReturn, applyReturnedMode, deliberateLeave } from "./focus-mode.js";
 import { driverFrom } from "./contenteditable-driver.js";
 
 /**
@@ -150,6 +150,9 @@ export class ContenteditableAdapter {
     this._typing = false;
     // The mode to come back in after a blur (see focus-mode.js).
     this._returnMode = null;
+    // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
+    // is the only shape with no pointer event (see focus-mode.js).
+    this._windowBlurAt = 0;
 
     this._bound = {
       // Keydown on the DOCUMENT in the capture phase: the host's own handler may be
@@ -174,6 +177,7 @@ export class ContenteditableAdapter {
       contextmenu: (e) => this._onContextMenu(e),
       blur: () => this._onBlur(),
       focus: () => this._onFocus(),
+      windowBlur: () => { this._windowBlurAt = Date.now(); },
       scroll: () => this._updateCaret(),
       resize: () => { this.highlight.invalidate(); this._updateCaret(); },
     };
@@ -194,6 +198,7 @@ export class ContenteditableAdapter {
     document.addEventListener("mousedown", this._bound.mousedown, true);
     document.addEventListener("selectionchange", this._bound.selectionchange);
     window.addEventListener("resize", this._bound.resize);
+    window.addEventListener("blur", this._bound.windowBlur);
     if (typeof ResizeObserver !== "undefined") {
       this._resizeObserver = new ResizeObserver(() => this._bound.resize());
       this._resizeObserver.observe(el);
@@ -226,6 +231,7 @@ export class ContenteditableAdapter {
     document.removeEventListener("mousedown", this._bound.mousedown, true);
     document.removeEventListener("selectionchange", this._bound.selectionchange);
     window.removeEventListener("resize", this._bound.resize);
+    window.removeEventListener("blur", this._bound.windowBlur);
     this._resizeObserver?.disconnect();
     // The beam is hidden INLINE in NORMAL/VISUAL mode (`caret-color: transparent`). Put it
     // back, or a detached field keeps an invisible caret — which is what `:q` looks like in
@@ -637,8 +643,12 @@ export class ContenteditableAdapter {
     // Only a DELIBERATE leave remembers INSERT — a pointer press outside the field
     // (see textarea.js): a key-driven blur is normally another extension taking the
     // Escape, and restoring INSERT there undoes what the user asked for.
-    const pressedOutside = Date.now() - (this._lastPointerAt || 0) < 400 && !this._lastPointerInside;
-    this._returnMode = pressedOutside ? modeToReturn(this.engine) : null;
+    const deliberate = deliberateLeave({
+      pointerAt: this._lastPointerAt,
+      pointerInside: this._lastPointerInside,
+      windowBlurAt: this._windowBlurAt,
+    });
+    this._returnMode = deliberate ? modeToReturn(this.engine) : null;
     if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
     this.engine.reset();
     // A blurred composer must not keep a selection no mode owns. Dropping the ranges

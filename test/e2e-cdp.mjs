@@ -1415,6 +1415,18 @@ async function main() {
     await typeKeys(session, "Y");
     check("...so the next keystroke is TEXT, not a command", (await field()).length, beforeTypingAfterFocus + 1);
 
+    // A leave by leaving the WINDOW is deliberate too, and it has no pointer event: the old
+    // test was the press alone, so alt-tab / clicking another app came back in NORMAL.
+    await evaluate(session, `(() => {
+      window.dispatchEvent(new Event("blur"));
+      document.getElementById("field").blur();
+    })()`);
+    await sleep(80);
+    await evaluate(session, "document.getElementById('field').focus()");
+    await sleep(120);
+    check("a field left by leaving the window comes back the way it was left",
+      await evaluate(session, "window.jsbarevi.textarea.adapter.engine.mode"), "INSERT");
+
     // Escape wins over the restore: the user asked to leave insert.
     await sendKey(session, "Escape");
     check("Escape leaves insert", await evaluate(session, "window.jsbarevi.textarea.adapter.engine.mode"), "NORMAL");

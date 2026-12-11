@@ -368,6 +368,16 @@ the first divergence would be a mode only one host restores. Pinned by `e2e-cdp`
 restore, badge, next keystroke is text, Escape wins, NORMAL stays NORMAL, `R` → NORMAL) and
 `contenteditable-e2e` (rich composer: same, plus the blur's step to the left).
 
+**Leaving the WINDOW counts as leaving (2026-12-11).** The test for "the user left
+deliberately" was a pointer press outside the field alone, and a leave by clicking another app
+or another window has no pointer event on the page at all: measured in the OpenCode composer,
+left in INSERT, it came back in NORMAL ("shouldn't it remain what it was?"). A window `blur`
+now counts, tracked as a timestamp in the adapters and decided by one shared function
+(`deliberateLeave()` in `src/adapters/focus-mode.js`). Not `document.hasFocus()`: a background
+tab reports `false` for its whole life, which would turn every programmatic blur in an
+unfocused tab into a deliberate leave and would quietly falsify the key-driven-blur tests.
+An explicit Escape still wins, because `handleEscape` clears the memory.
+
 **The CARET comes back too (2026-12-01).** "The way it was left" is the mode *and* the
 cursor. When focus returns after a key-driven focus loss, Chromium picks the caret itself —
 and a framework composer that re-renders while blurred has no selection left for the browser

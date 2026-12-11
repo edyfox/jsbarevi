@@ -26,7 +26,7 @@ import { fromField } from "../engine/buffer.js";
 import { BlockCaret } from "./caret.js";
 import { attachSession } from "./session.js";
 import { tokenFor, shiftMotionFor } from "./keys.js";
-import { modeToReturn, applyReturnedMode } from "./focus-mode.js";
+import { modeToReturn, applyReturnedMode, deliberateLeave } from "./focus-mode.js";
 import { SelectionHighlight } from "./highlight.js";
 
 export class TextareaAdapter {
@@ -79,6 +79,9 @@ export class TextareaAdapter {
     this._beforeClick = null;
     // The mode to come back in after a blur (see focus-mode.js).
     this._returnMode = null;
+    // When the WINDOW last lost focus: a leave by leaving the window is deliberate, and it
+    // is the only shape with no pointer event (see focus-mode.js).
+    this._windowBlurAt = 0;
     this._bound = {
       keydown: (e) => this._onKeydown(e),
       input: () => this.syncFromHost(),
@@ -103,6 +106,7 @@ export class TextareaAdapter {
         this._pressPoint = { x: e.clientX, y: e.clientY };
         this._rememberBeforeClick();
       },
+      windowBlur: () => { this._windowBlurAt = Date.now(); },
       selectionchange: () => this._onSelectionChange(),
       // Only the focused field may show a caret or a highlight: two fields on one
       // page must not both look active.
@@ -123,8 +127,12 @@ export class TextareaAdapter {
         // on Escape): remembering INSERT there is what made Escape look like "it just moves
         // the cursor left", because the focus guard hands the field back and the mode comes
         // back with it (measured live, 2026-11-24).
-        const pressedOutside = Date.now() - (this._lastPointerAt || 0) < 400 && !this._lastPointerInside;
-        this._returnMode = pressedOutside ? modeToReturn(this.engine) : null;
+        const deliberate = deliberateLeave({
+          pointerAt: this._lastPointerAt,
+          pointerInside: this._lastPointerInside,
+          windowBlurAt: this._windowBlurAt,
+        });
+        this._returnMode = deliberate ? modeToReturn(this.engine) : null;
         if (this.engine.mode === Mode.INSERT || this.engine.replaceSession) this.engine.feed("Esc");
         this.engine.reset();
         // Whatever the host still has selected is no longer ours: collapse it, or a
@@ -164,6 +172,7 @@ export class TextareaAdapter {
     document.addEventListener("mousedown", this._bound.mousedown, true);
     document.addEventListener("selectionchange", this._bound.selectionchange);
     window.addEventListener("resize", this._bound.resize);
+    window.addEventListener("blur", this._bound.windowBlur);
     // A container can resize the field without a window resize (flex layout,
     // sidebar toggling, devtools opening), and a stale mirror measures wrapped
     // text in the wrong coordinate space - which draws the block at the row's
@@ -198,6 +207,7 @@ export class TextareaAdapter {
     document.removeEventListener("mousedown", this._bound.mousedown, true);
     document.removeEventListener("selectionchange", this._bound.selectionchange);
     window.removeEventListener("resize", this._bound.resize);
+    window.removeEventListener("blur", this._bound.windowBlur);
     this._resizeObserver?.disconnect();
     this.el.style.caretColor = "";
     this.caret?.destroy();
