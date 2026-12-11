@@ -272,6 +272,9 @@ function main() {
     var el = document.activeElement;
     if (!el || !el.isContentEditable) { probeReport("lark-model", "no contenteditable focused"); return; }
     var read = function () { return String(el.innerText || el.textContent || ""); };
+    // Empty lines in this composer carry zero-width placeholders. They are layout, not
+    // content, so every length and comparison below runs on the stripped text.
+    var strip = function (s) { return String(s).replace(/[\u200B\uFEFF]/g, ""); };
     var CFG0 = globalThis.__larkVimCfg || {};
     // WHICH editable and WHAT is in it, always, before any guard. A refusal that only says
     // "23 chars" cannot be acted on: it is the difference between a draft the user can see
@@ -284,32 +287,58 @@ function main() {
       preview: now.slice(0, 60), blank: !String(now).trim(),
     }));
     var force = String(CFG0.probeEdits).toLowerCase() === "force";
-    if (now.length && !force) {
-      probeReport("lark-model", "skipped: composer not empty (" + now.length + " chars): " + now.slice(0, 40));
+    var meaningful = strip(now);
+    if (meaningful.length && !force) {
+      probeReport("lark-model", "skipped: composer not empty (" + meaningful.length + " chars): " + meaningful.slice(0, 40));
       return;
     }
     var host = null;
     try { host = globalThis.jsbareviHostEditor ? globalThis.jsbareviHostEditor(el) : null } catch (e) {}
     var proto = [];
     try { proto = host ? Object.getOwnPropertyNames(Object.getPrototypeOf(host) || {}) : [] } catch (e) {}
-    var model = function () {
-      try {
-        if (host && typeof host.getText === "function") return String(host.getText());
-        if (host && host.editor && typeof host.editor.getText === "function") return String(host.editor.getText());
-      } catch (e) {}
-      return "";
-    };
+    var editor = host && host.editor;
+    var sel = editor && editor.selection;
+    var t = function (o, k) { return o ? typeof o[k] : "-"; };
     probeReport("lark-model-host", JSON.stringify({
       found: !!host,
-      insertData: typeof (host && host.insertData),
-      editor: typeof (host && host.editor),
-      getText: typeof (host && host.getText),
-      setText: typeof (host && host.setText),
-      contentState: typeof (host && host.getContentState),
-      internalEditor: typeof (host && host.editor && host.editor.execCommand),
+      insertData: t(host, "insertData"),
+      editor: t(host, "editor"),
+      getText: t(host, "getText"),
+      setText: t(host, "setText"),
+      contentState: t(host, "getContentState"),
+      internalEditor: t(host && host.editor, "execCommand"),
+      sel: {
+        getSelection: typeof (sel && sel.getSelection),
+        setSelection: typeof (sel && sel.setSelection),
+        updateBrowserSelection: typeof (sel && sel.updateBrowserSelection),
+      },
       proto: proto.slice(0, 26)
     }));
     if (!host || typeof host.insertData !== "function") return;
+
+    // The DOM is the oracle, NOT host.getText(): the first live run returned an EMPTY
+    // string (a lone newline) from getText() while the composer held a 23-character draft,
+    // so the model text is zone-scoped and cannot judge anything. Empty lines in the DOM
+    // carry zero-width placeholders, which is why every naive comparison in that run read
+    // false; strip them before comparing.
+    var readNow = function () { return strip(read()); };
+    // The host's own idea of the selection: {zoneId, start, len}. Reported before and after
+    // every step, because "did the model selection actually move" is the whole question.
+    var pos = function () {
+      try {
+        var p = sel.getSelection().toPosition();
+        return { start: p.start, len: p.len, zone: String(p.zoneId || "").slice(0, 6) };
+      } catch (e) { return "-"; }
+    };
+    // The host pulls the DOM selection into its model through an EventDelegator that
+    // registers a "selectionchange" listener on the document (messenger.asar: F="selectionchange",
+    // tt() adds addEventListener(t, dispatchNativeEvent), default scope = document). So the
+    // event can be re-fired to make the host absorb our projection NOW instead of on its own
+    // schedule — which is the hypothesis this battery exists to test.
+    var sync = function () {
+      try { document.dispatchEvent(new Event("selectionchange", { bubbles: true })); return "dispatched"; }
+      catch (e) { return "threw: " + String(e && e.message || e); }
+    };
 
     // Flat-offset projection, text nodes only: the probe edits plain runs on purpose, so it
     // does not need the block-aware walker the real driver already has.
@@ -337,55 +366,48 @@ function main() {
     // The battery assumes it starts from an empty composer, and in "force" mode it starts
     // from whatever the user had — so capture that first and put it back at the end. A
     // measurement must not cost someone their draft.
-    var saved = model() || read();
+    var saved = readNow();
+    probeReport("lark-model-saved", JSON.stringify({ len: saved.length, text: saved.slice(0, 60) }));
     var jobs = [
-      { name: "clear-to-start", want: "", go: function () {
-        select(0, 4000); host.insertData("");
-        if (read().length && typeof host.setText === "function") host.setText("");
+      // Isolate the sync question: place a caret, fire the event, and read the host's own
+      // position. No edit happens in this step, so the ONLY thing that can change pos is the
+      // host having absorbed the projection.
+      { name: "project-only", want: saved, go: function () { select(0, 0); } },
+      { name: "project-and-sync", want: saved, go: function () { select(0, 0); sync(); } },
+      // Seed a known string, then act on a genuine RANGE — the case that has never worked.
+      { name: "seed", want: "abcdef", go: function () {
+        select(0, 4000); sync(); host.insertData(""); select(0, 0); sync(); host.insertData("abcdef");
       } },
-      { name: "insert", want: "abc", go: function () { select(0, 0); host.insertData("abc"); } },
-      { name: "replace-2-of-3", want: "XYc", go: function () { select(0, 2); host.insertData("XY"); } },
-      { name: "delete-all", want: "", go: function () { select(0, 3); host.insertData(""); } },
-      // A burst of three separate model deletes, the shape the "keys" capability exists for.
-      { name: "burst-3-deletes", want: "", go: function () {
-        select(0, 0); host.insertData("abcd");
-        select(0, 1); host.insertData("");
-        select(0, 1); host.insertData("");
-        select(0, 1); host.insertData("");
-      } },
-      // A synthetic beforeinput, the other candidate write path: does the host act on it?
-      { name: "beforeinput-insertText", want: "B", go: function () {
-        select(0, 0);
-        var ev = new InputEvent("beforeinput", { inputType: "insertText", data: "B", bubbles: true, cancelable: true });
-        try { ev.__jsbareviSynthetic = true } catch (e) {}
-        el.dispatchEvent(ev);
-      } },
-      // Put the composer back the way it was found, whatever the host did above.
+      { name: "range-select-2-4", want: "abcdef", go: function () { select(2, 4); sync(); } },
+      { name: "replace-2-4", want: "abXYef", go: function () { host.insertData("XY"); } },
+      { name: "delete-0-2", want: "XYef", go: function () { select(0, 2); sync(); host.insertData(""); } },
+      { name: "delete-backward-1", want: "Xef", go: function () { select(1, 2); sync(); host.insertData(""); } },
+      // Put the composer back the way it was found. The draft is restored as plain text; the
+      // zero-width line padding is not, because it is layout, not content.
       { name: "restore", want: saved, go: function () {
-        select(0, 4000); host.insertData(saved);
-        if (read() !== saved && typeof host.setText === "function") host.setText(saved);
+        select(0, 4000); sync(); host.insertData(saved);
       } },
     ];
     var run = function () {
       var job = jobs.shift();
       if (!job) {
         probeReport("lark-model-done", JSON.stringify({
-          empty: read().length === 0, restored: read() === saved, savedLen: saved.length,
-          final: read().slice(0, 60),
+          restored: readNow() === saved, savedLen: saved.length, final: readNow().slice(0, 60),
         }));
         return;
       }
+      var before = pos();
       var outcome = "ok";
       try { job.go() } catch (e) { outcome = "threw: " + String(e && e.message || e) }
-      var m = model();
+      var mid = pos();
       setTimeout(function () {
         probeReport("lark-model-step", JSON.stringify({
           step: job.name, outcome: outcome, want: job.want,
-          model: m.slice(0, 60), dom: read().slice(0, 60),
-          applied: m === job.want || read() === job.want
+          dom: readNow().slice(0, 60), posBefore: before, posAfter: mid,
+          applied: readNow() === job.want,
         }));
         run();
-      }, 250);
+      }, 400);
     };
     run();
   };

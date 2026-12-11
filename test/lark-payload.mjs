@@ -192,6 +192,9 @@ async function main() {
       await evaluate(page, `(() => {
         window.__probe = [];
         globalThis.__jsbareviReport = (src, detail) => window.__probe.push([src, detail]);
+        // Deterministic switch: a live beacon server may be serving this machine's config
+        // (which can be "force"), and the guard is what this case is about.
+        globalThis.__larkVimCfg.probeEdits = true;
         const el = document.getElementById("chat");
         el.focus();
         el.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", bubbles: true, cancelable: true }));
