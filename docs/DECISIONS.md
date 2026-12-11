@@ -1263,3 +1263,29 @@ t.offset <= 0 && (t.offset = +!!line.hasLineMarker())   // "column 0" is offset 
 If the host's line object is unavailable, nothing is written and the content stays safe. That
 ordering is deliberate: content first, caret second, and a caret write is never allowed to be the
 thing that changes the document.
+
+**Prove the end state first: remove the spurious line, then place the caret (0.11.10).**
+
+Reported, and it is the right call: "patch the end result first — that gives us an answer that if
+the host is making something dirty, a correct answer is never possible no matter what."
+
+So the driver now compares the settled document against the text it *knows* one break should
+produce (`before` + exactly one "\n" at the break point), on the **raw** DOM text — a trailing
+empty line is invisible to the trimmed buffer read, which is why the earlier comparisons could not
+see the very line being reported. If the host produced one extra newline, that single character is
+deleted through the model (one changeset) and the result is checked; anything that is not exactly
+"one extra newline" is left alone and reported instead of guessed at.
+
+Then, and only then, the caret is placed — as a model position (0.11.9) — and **only if the
+document now matches what we expect**. On a document we cannot vouch for, no caret is written.
+
+Two beacons per gesture make the outcome unambiguous:
+
+- `lark-break {fixed, want, expectedLen, now}` — `removed` means a correct end state IS reachable
+  and the extra line was the host's, `not-simple` means its output is not our text plus one
+  newline (a character patch cannot be trusted), and `none` with a line still visible means the
+  line arrives after our window, which no post-hoc patch can survive.
+- `lark-caret {stage:"model", want, line, offsetInLine, host, flatLen}`.
+
+The point of this build is not the patch. It is the answer: whether a correct end state is
+reachable at all in this seam, before spending another evening on how.

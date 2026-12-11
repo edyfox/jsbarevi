@@ -272,6 +272,10 @@ export const larkDriver = {
     if (lastBreak && lastBreak.el === el && lastBreak.offset === offset && lastBreak.after === now) {
       return true;
     }
+    // RAW, not trimmed: the spurious line is usually a TRAILING empty line, and the trimmed
+    // snapshot cannot see one. This comparison is about the DOM's own structure, not the buffer.
+    const rawBefore = dom.getFlatText(el);
+    const expected = rawBefore.slice(0, offset) + "\n" + rawBefore.slice(offset);
     const ok = modelOn() ? applyRange(el, offset, offset, "\n") : dom.insertParagraphAt(el, offset);
     const after = snapshot();
     lastBreak = { el, offset, after };
@@ -290,13 +294,42 @@ export const larkDriver = {
     //
     // If the host's line object is unavailable, nothing is written and the content stays safe.
     const snapshotText = after;
-    pendingBreak = { el, at: Date.now(), caret: null, after: snapshotText };
+    pendingBreak = { el, at: Date.now(), caret: null, after: snapshotText, expected, offset };
     setTimeout(() => {
       const pb = pendingBreak;
       pendingBreak = null;
       try {
         if (!pb || pb.caret === null) return;
-        if (snapshot() !== pb.after) return;          // the document moved: hands off
+        // ---- the "dirty hack", at the reporter's request, and it is self-checking ----
+        //
+        // We know exactly what one break should produce: the text as it was, with one "\n" at
+        // `offset`. So any extra newline the host added is identifiable character by character —
+        // and removable with a single model delete. Only the FIRST divergence is considered, and
+        // only when removing one character at it reproduces the expected text exactly; anything
+        // else is left alone and reported.
+        let fixed = "none";
+        try {
+          const settled = dom.getFlatText(el);
+          if (settled !== pb.expected) {
+            let i = 0;
+            while (i < settled.length && i < pb.expected.length && settled[i] === pb.expected[i]) i++;
+            if (settled[i] === "\n" && settled.slice(i + 1) === pb.expected.slice(i)) {
+              applyRange(el, i, i + 1, "");          // one changeset: drop the spurious line
+              fixed = dom.getFlatText(el) === pb.expected ? "removed" : "attempted";
+            } else {
+              fixed = "not-simple";
+            }
+          }
+        } catch { fixed = "threw"; }
+        try {
+          const rep0 = globalThis.__jsbareviReport;
+          if (rep0) rep0("lark-break", JSON.stringify({
+            fixed, want: pb.caret, expectedLen: pb.expected.length,
+            now: dom.getFlatText(el).slice(0, 40),
+          }));
+        } catch (e) { /* reporting only */ }
+        if (dom.getFlatText(el) !== pb.expected) return;   // only place the caret on a document
+                                                           // we can vouch for
         const host = hostEditorOf(el);
         const sel = host && host.editor && host.editor.selection;
         if (!sel || typeof sel.setSelection !== "function") return;
