@@ -1201,7 +1201,16 @@ export class ContenteditableAdapter {
     // that pads the block it did not create is detected as app-owned and stopped instead of
     // being corrected on a timer.
     setTimeout(() => {
-      if (this.engine.mode === Mode.INSERT) { this.driver.place(this.el, caret); this._updateCaret(); }
+      if (this.engine.mode === Mode.INSERT) {
+        // `placeExact` when the host can express a caret in its OWN coordinates: the o/O target
+        // is a line start, which is the one flat offset a DOM projection cannot disambiguate
+        // (an empty block's placeholder, plus a host's trailing empty blocks). That ambiguity is
+        // the "caret off by two" half of a trade-off that took two evenings; the model has no
+        // phantom blocks, so the same number means the same thing on both sides.
+        this._ignoreSelectionUntil = 0;
+        (this.driver.placeExact || this.driver.place).call(this.driver, this.el, caret);
+        this._updateCaret();
+      }
     }, 0);
     return true;
   }

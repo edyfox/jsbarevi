@@ -404,7 +404,7 @@ function applyRange(node, from, to, text) {
       why: "stale-model", from, to, len: Math.max(0, to - from),
       zone: zone ? String(zone.zoneId).slice(0, 8) : null,
       zoneFrom: zone ? zone.from : null,
-      model: String(ruler.text).slice(0, 60), dom: String(domText).slice(0, 60),
+      model: String(modelTextOf(zone) ?? "").slice(0, 60), dom: String(domText).slice(0, 60),
     });
   }
 
@@ -466,6 +466,29 @@ function applyRange(node, from, to, text) {
 }
 
 /**
+ * Put the host's caret on a MODEL offset — the same space the edit used.
+ *
+ * This is the answer to the trade-off that cost two evenings: "fix the caret and the content goes
+ * wrong, fix the content and the caret is off by two". Both symptoms came from writing the caret
+ * as a FLAT OFFSET PROJECTED INTO THE DOM while the edit was applied in the host's model — two
+ * coordinate systems, so the phantom trailing blocks and the marker character moved one and not
+ * the other.
+ *
+ * `setSelection(range, true)` sets the model selection AND calls the host's own
+ * `updateBrowserSelection()`, which is the only DOM caret write that agrees with the model by
+ * construction. It is ONE write: no read-back, no correction loop, no synthetic events — the
+ * three things that broke basic mouse selection in 0.10.8.
+ */
+function setCaret(zone, hostOffset) {
+  const sel = selectionOf(zone.host);
+  if (!sel || typeof sel.setSelection !== "function") return false;
+  try {
+    sel.setSelection({ start: hostOffset, len: 0, zoneId: zone.zoneId }, true);
+  } catch { return false; }
+  return true;
+}
+
+/**
  * Make the host absorb the DOM selection NOW. Only the last-resort path uses this.
  *
  * The host pulls the DOM selection into its model through an EventDelegator that registers
@@ -520,6 +543,42 @@ export const larkDriver = {
   // caret is a hint to the host, not a claim that needs proving; the edit paths carry the
   // verification, where a wrong range actually costs text.
   place: (el, offset) => { dom.setCursorAt(el, offset); return true; },
+  /**
+   * The exact caret, in the host's own coordinates — used ONLY by the `o`/`O` gesture.
+   *
+   * `place` stays a plain DOM write because it runs on the selection hot path (a mouse drag calls
+   * it per move). This one is called from the adapter's single-shot `setTimeout` after a
+   * paragraph break, where the caret target IS a line start: the one position a DOM offset cannot
+   * express unambiguously (an empty block's placeholder `<br>`, plus Lark's trailing empty blocks,
+   * is where "off by two" came from). The model has no phantom blocks, so the same number means
+   * the same thing on both sides.
+   *
+   * Falls back to the DOM write whenever the model cannot be trusted, so a host without the API
+   * behaves exactly as before.
+   */
+  placeExact(el, offset) {
+    if (!modelOn()) { reportBreak({ fixed: "caret-dom", why: "model-off" }); return dom.setCursorAt(el, offset); }
+    const ruler = readBoth(el);
+    if (!ruler.model || !ruler.zone) {
+      reportBreak({ fixed: "caret-dom", why: ruler.zone ? "no-agreement" : "no-zone", offset });
+      return dom.setCursorAt(el, offset);
+    }
+    const table = ruler.table;
+    const want = table ? hostOffsetOf(table, offset) : offset;
+    const ok = setCaret(ruler.zone, want);
+    if (!ok) { reportBreak({ fixed: "caret-dom", why: "set-threw", offset, want }); return dom.setCursorAt(el, offset); }
+    // One beacon per gesture: what we asked for, and what the host says it has. This is the
+    // measurement that settles o/O, so it must not be inferred from a screenshot.
+    let got = null;
+    try {
+      const sel = selectionOf(ruler.zone.host);
+      const range = sel && sel.getSelection && sel.getSelection();
+      const pos = range && typeof range.toPosition === "function" ? range.toPosition() : null;
+      if (pos) got = { start: pos.start, len: pos.len };
+    } catch { got = null; }
+    reportBreak({ fixed: got && got.start === want && got.len === 0 ? "caret-ok" : "caret-off", want, got, offset, markers: table ? table.markers : 0 });
+    return true;
+  },
   project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
 
   // --- ranges -------------------------------------------------------------

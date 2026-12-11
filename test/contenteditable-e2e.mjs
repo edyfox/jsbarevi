@@ -801,10 +801,23 @@ const LARK_MODEL_HOST = `<!doctype html>
     const a = at(r.startContainer, r.startOffset), b = at(r.endContainer, r.endOffset);
     return a === null || b === null ? null : { start: a, end: b };
   };
+  // The visible offset of a DOM position, then translated into MODEL space (a marked line is one
+  // character longer there). Without the translation the fixture's own DOM->model direction
+  // corrupts a marked document, which is the same mistake the driver made live at 23:15.
+  const toHost = (v) => {
+    let acc = 0, host = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const visLen = lines[i].length + (term(i) ? 1 : 0);
+      if (v < acc + visLen || i === lines.length - 1) return host + Math.min(Math.max(0, v - acc), lineLen(i));
+      acc += visLen;
+      host += lineLen(i);
+    }
+    return host;
+  };
   document.addEventListener("selectionchange", () => {
     const f = flatFromDom();
     if (!f) return;
-    sel = { start: fixPoint(offsetToPoint(f.start)), end: fixPoint(offsetToPoint(f.end)) };
+    sel = { start: fixPoint(offsetToPoint(toHost(f.start))), end: fixPoint(offsetToPoint(toHost(f.end))) };
   });
 
   globalThis.__larkVimCfg = { driverEdits: !q.has("inert") };
@@ -819,6 +832,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   window.modelText = () => modelText();
   window.readDriver = () => larkDriver.read(el);
   window.map = () => larkModelMap(el);
+  window.pos = () => { try { return selection.getSelection().toPosition(); } catch (e) { return null; } };
   // The stale-model witness: the model moves, the DOM does not. Measured on the real composer
   // after opening a chat, where the model can still hold the previous draft.
   window.makeStale = () => { lines = ["stale draft"]; };
@@ -1799,6 +1813,14 @@ async function main() {
         await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
       check("...and the settled document is the text plus exactly one newline",
         await evaluate(mPage, "window.readDriver()"), "aaa\nbbb");
+      // THE CARET, in the SAME coordinate system as the text. This is the half that historically
+      // could only be bought by breaking the other half.
+      check("o/O writes the caret in the host's own coordinates",
+        await evaluate(mPage, `window.driver.placeExact(window.editor, 4)`), true);
+      check("...and the host's caret is exactly where the new line starts",
+        await evaluate(mPage, `window.pos().start === 4 && window.pos().len === 0`), true);
+      check("...while the document is untouched by the caret write",
+        await evaluate(mPage, "window.readDriver()"), "aaa\nbbb");
       await evaluate(mPage, `globalThis.__larkVimCfg.breakEdits = false; window.setLines(["aaabbb"])`);
       check("with breakEdits off o/O is refused, not faked",
         await evaluate(mPage, `window.driver.insertParagraphAt(window.editor, 3)`), false);
@@ -1856,6 +1878,16 @@ async function main() {
         await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
       check("...through the host's own changeset",
         await evaluate(kPage, `window.driverLog.includes("insertData")`), true);
+      // The caret on a marked document: visible 4 is MODEL 5, because the first line carries a
+      // marker character the document does not. Both halves move together or neither does.
+      check("the exact caret lands in the host's space on a marked line",
+        await evaluate(kPage, `window.driver.placeExact(window.editor, 4)`), true);
+      check("...at the model offset for visible 4, not visible 4",
+        await evaluate(kPage, `JSON.stringify([window.pos().start, window.pos().len, window.map().markers, window.map().agree])`),
+        JSON.stringify([5, 0, 1, true]));
+      check("...and the caret write went through the host's own selection",
+        await evaluate(kPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("caret-ok"))`), true);
+      check("...with the document untouched", await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
       try { kPage.close(); } catch { /* ignore */ }
     }
     {

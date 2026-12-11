@@ -1503,3 +1503,46 @@ in visible offsets, so the caret path is unaffected by markers by construction.
 Tests: 185 pass / 0 fail, including `/larkmodel?marker` — a marked line where the read carries no
 marker, the map reports `markers: 1` and `agree: true`, and a cross-line delete on a marked
 document is exact through the host's own changeset.
+
+**0.12.4: the caret is written in the model too — the trade-off was two rulers (same night).**
+
+The reporter was right to be suspicious: "content correct, caret off by two; fix one, break the
+other" is exactly what 0.10.x produced, and `o`/`O` reproduced it again. The reason it kept
+happening is structural, not arithmetic: **the content was applied in the host's model while the
+caret was projected as a flat offset into the DOM.** Two coordinate systems, so every fix to one
+moved the other. Lark's trailing empty `.ace-line` blocks (and, after 0.12.3, the line-marker
+character) shift the DOM's flat space by one or two characters, which is the "off by two".
+
+So the caret now goes through the same door the text does:
+
+```js
+selection.setSelection({start, len: 0, zoneId}, /* force */ true)
+```
+
+`force` makes the host call its own `updateBrowserSelection()`, i.e. the DOM caret is DERIVED from
+the model position it just accepted. One write, no read-back, no correction loop, no synthetic
+`selectionchange` — the three things that broke mouse selection in 0.10.8. The offset is expressed
+with the same marker table the edit uses, so a marked line lands on model 5 for visible 4, not 4.
+
+**Why this is not 0.11.10 again.** 0.11.10 also wrote the caret in model coordinates and still
+failed, because the numbers came from the wrong ruler: `line` counted on the trimmed text,
+`hasLineMarker` guessed rather than asked, and the offsets derived from a document the host never
+had. The ruler is now measured (`getModelText` + `hasLineMarker` + a per-line table), and the SAME
+table drives the content and the caret. One ruler, two writes, same space.
+
+**Scope.** `place` stays a plain DOM write — it runs on the selection hot path, per mouse move.
+The model write is `placeExact`, called from exactly one place: the adapter's single-shot
+`setTimeout` after a paragraph break, where the target IS a line start (the one position a DOM
+offset cannot disambiguate). It falls back to the DOM write whenever the model cannot be trusted,
+with a `lark-break {fixed:"caret-dom", why}` beacon naming the reason.
+
+**Measured, not argued.** One beacon per gesture:
+`lark-break {fixed:"caret-ok"|"caret-off", want, got:{start,len}, offset, markers}`. In the
+fixture, `/larkmodel?marker`: `want 5, got {start:5, len:0}` with the document untouched — both
+halves at once, which is the thing that did not exist before.
+
+`o`/`O` are enabled (`breakEdits: true`) because the break and the caret are now the same
+measurement: if the break does not produce exactly one newline the driver returns false and the
+adapter reports a refusal, and the caret is only written after that check passes.
+
+Tests: 192 pass / 0 fail.
