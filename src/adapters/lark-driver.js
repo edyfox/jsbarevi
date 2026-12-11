@@ -263,7 +263,41 @@ export const larkDriver = {
   cursor: (el) => dom.flatOffsetFromSelection(el),
 
   // --- caret and projection (the host tracks this selection) ---------------
-  place: (el, offset) => dom.setCursorAt(el, offset),
+  /**
+   * Put the caret at a flat offset, and PROVE the host agrees.
+   *
+   * Reported 2026-12-11, `o` on the middle line of `aaa/bbb/ccc`: the new line was created
+   * correctly and the caret landed at offset 1 of `ccc` instead of the empty line's start -
+   * a block-adjacent offset where an empty block's placeholder `<br>` makes the DOM position
+   * ambiguous. `o`/`O` are the only gestures that hit it, and only their CARET was wrong, so
+   * the fix is the same pattern as the range check: place, read the host's own position, and
+   * correct by the measured delta before giving up.
+   */
+  place(el, offset) {
+    if (!modelOn()) return dom.setCursorAt(el, offset);
+    const host = hostEditorOf(el);
+    if (!host || !hostRange(host)) return dom.setCursorAt(el, offset);
+    const atOffset = (target) => {
+      if (target < 0) return null;
+      dom.setCursorAt(el, target);
+      syncSelection();
+      const p = hostRange(host);
+      return p && p.len === 0 ? p.start : null;
+    };
+    const landed = atOffset(offset);
+    if (landed === offset) return true;
+    // The host reports where it actually put the caret; subtract the error and try once more.
+    if (typeof landed === "number") {
+      const corrected = atOffset(offset - (landed - offset));
+      if (corrected === offset) return true;
+      if (typeof corrected === "number" && atOffset(offset - (corrected - offset)) === offset) return true;
+    }
+    // Last resort: neighbours, in order of how likely a block boundary is to have eaten one.
+    for (const nudge of [1, -1, 2, -2, 3, -3]) {
+      if (atOffset(offset + nudge) === offset) return true;
+    }
+    return false;
+  },
   project: (el, from, to) => dom.projectRange(el, from, to),
 
   // --- ranges -------------------------------------------------------------
