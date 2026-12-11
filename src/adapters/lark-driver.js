@@ -300,6 +300,8 @@ export const larkDriver = {
       pendingBreak = null;
       try {
         if (!pb || pb.caret === null) return;
+        const host = hostEditorOf(el);
+        const sel = host && host.editor && host.editor.selection;
         // ---- the "dirty hack", at the reporter's request, and it is self-checking ----
         //
         // We know exactly what one break should produce: the text as it was, with one "\n" at
@@ -322,16 +324,27 @@ export const larkDriver = {
           }
         } catch { fixed = "threw"; }
         try {
+          // THE number that settles the question: how many lines the HOST's model has versus how
+          // many we see. If the host has one more, the extra line is real and a DOM-only fix is
+          // futile (the next repaint restores it); if they agree, the line is a rendering
+          // artefact sitting on top of a correct model, and no content surgery is needed at all.
+          const raw = dom.getFlatText(el);
+          const ourLines = raw.split("\n").length;
+          let hostLines = -1;
+          try {
+            const selNow = host.editor.selection.getSelection();
+            const zone = selNow && selNow.start ? selNow.start.zoneId : 0;
+            const zs = host.getContentState().getZoneState(zone);
+            if (zs && typeof zs.length === "function") hostLines = zs.length();
+          } catch (e) { /* reporting only */ }
           const rep0 = globalThis.__jsbareviReport;
           if (rep0) rep0("lark-break", JSON.stringify({
-            fixed, want: pb.caret, expectedLen: pb.expected.length,
-            now: dom.getFlatText(el).slice(0, 40),
+            fixed, want: pb.caret, ourLines, hostLines, expectedLen: pb.expected.length,
+            now: raw.slice(0, 44),
           }));
         } catch (e) { /* reporting only */ }
         if (dom.getFlatText(el) !== pb.expected) return;   // only place the caret on a document
                                                            // we can vouch for
-        const host = hostEditorOf(el);
-        const sel = host && host.editor && host.editor.selection;
         if (!sel || typeof sel.setSelection !== "function") return;
         const zoneId = (() => {
           try { const r = sel.getSelection(); return r && r.start ? r.start.zoneId : 0; } catch { return 0; }
