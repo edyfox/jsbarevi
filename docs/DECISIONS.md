@@ -915,6 +915,11 @@ diff-range {"from":0,"to":0,"del":0,"ins":"\"previous message that should not co
 `prevLen: 0` is the emptied document, `nextLen: 42` the message still in the buffer, and the
 insert is that message — written by the click, not by the host.
 
+Verified fixed in the same window, same composer, after loading the unpacked build
+(`0.8.1+2b11e1d`): the identical sequence (silent clear, then a real click) leaves the composer
+empty, and the trace records `adopt-document {"domLen":0,"bufLen":0}` where it used to record
+`diff-range` with the whole message being re-created.
+
 Evidence that the tests are not vacuous: reverting both rules makes them fail with the real
 artifact — `"econd messagelpha beta gammadelta"`, the new text and the resurrected buffer
 merged by the diff — and passing keeps the composer empty in both shapes (focus back, and a
