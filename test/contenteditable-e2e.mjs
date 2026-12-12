@@ -631,6 +631,12 @@ const LARK_MODEL_HOST = `<!doctype html>
   const markerOn = q.has("marker");
   const marked = new Set(markerOn ? [0] : []);
   const isMarker = (i) => marked.has(i);
+  // THE SHAPE THAT BROKE 'o' (live 2026-12-12 15:34): the composer's FIRST line has no marker, and
+  // every line a break creates has one. 'lineAttrs' is non-empty for any line (the host's Return
+  // hands 'getLineAttributes().toMap()' to 'insertLineMarker', which CREATES the new line's marker),
+  // so a break at the END of line 0 produces 'newMarked:true, wantMarked:false' - a correct edit
+  // that the old verdict read as a mismatch and restored.
+  const lmkrNew = q.has("lmkrnew");
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -670,7 +676,7 @@ const LARK_MODEL_HOST = `<!doctype html>
     length: () => lineLen(i),
     hasLineMarker: () => isMarker(i),
     // The host copies these onto the line a break creates (getLineAttributes().toMap()).
-    getLineAttributes: () => ({ toMap: () => (isMarker(i) ? { lmkr: 1 } : {}) }),
+    getLineAttributes: () => ({ toMap: () => (isMarker(i) || lmkrNew ? { lmkr: 1 } : {}) }),
     // The host's own accessor: content with the line marker already removed.
     getText: () => lines[i] + (term(i) ? "\\n" : ""),
     _getDelta: noapi ? undefined : () => ({ constructor: FixtureChangeset }),
@@ -815,8 +821,10 @@ const LARK_MODEL_HOST = `<!doctype html>
     lines = next.split("\\n");
     if (next.endsWith("\\n")) lines.pop();
     if (!lines.length) lines = [""];
-    // The marker is not content: the model carries it, the document does not.
-    if (isMarker(0) && lines[0].startsWith("*")) lines[0] = lines[0].slice(1);
+    // The marker is not content: the model carries it, the document does not. Strip it by MARKED
+    // LINE, not just line 0 - the host marks every line a break creates (live 2026-12-12 15:34), and
+    // a stale marker set across setLines put a literal "*" into the document ("**bbb").
+    lines = lines.map((t, i) => (isMarker(i) && t.startsWith("*") ? t.slice(1) : t));
     const p = fixPoint(offsetToPoint(Math.min(start + String(insert || "").length, modelText().length)));
     sel = { start: p, end: p };
     paint();
@@ -957,7 +965,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   window.handle = attach(el, { editorUrl: "", driver: larkDriver, policy: { onHostRevert: "drop", lineOpenFallback: "refuse" } });
   window.editor = el;
   window.driver = larkDriver;
-  window.setLines = (arr) => { host.setText(arr.join("\\n")); };
+  window.setLines = (arr) => { marked.clear(); if (markerOn) marked.add(0); host.setText(arr.join("\\n")); };
   window.modelText = () => modelText();
   window.readDriver = () => larkDriver.read(el);
   window.map = () => larkModelMap(el);
@@ -2082,6 +2090,41 @@ async function main() {
         await evaluate(kPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes("caret-ok"))`), true);
       check("...with the document untouched", await evaluate(kPage, "window.readDriver()"), "aaa\nccc");
       try { kPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // `o` AND `O` ARE THE SAME GESTURE AT DIFFERENT OFFSETS - and the live host treats them
+      // differently in exactly one respect: a break at a LINE START (`O`) cuts inside a line that
+      // already carries a marker, while a break at a LINE END (`o`, usually the composer's first
+      // line) CUTS THE UNMARKED FIRST LINE AND CREATES A MARKED ONE.
+      //
+      // Live 2026-12-12 15:34: `o` reported `sameText:true grew:true newMarked:true wantMarked:false`
+      // and was restored on every press, while `O` at another offset passed. The content was right
+      // every time; the verdict's prediction was wrong. An ADDED marker is the host's structural
+      // treatment; only a DROPPED one is a defect.
+      const oPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?lmkrnew&clean`);
+      await waitFor(oPage, "!!window.ready", 10000);
+      await evaluate(oPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("the fixture starts with an UNMARKED first line",
+        await evaluate(oPage, `window.map().markers`), 0);
+      await evaluate(oPage, `window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
+      check("o: a break at the END of the unmarked first line lands",
+        await evaluate(oPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...with the content exactly one newline longer",
+        await evaluate(oPage, "window.readDriver()"), "aaa\n\nbbb\nccc");
+      check("...the new line marked by the host, the first one still not",
+        await evaluate(oPage, `JSON.stringify([window.map().markers, window.map().raw])`),
+        JSON.stringify([1, JSON.stringify("aaa\n*\nbbb\nccc\n")]));
+      check("...and no restore was attempted",
+        await evaluate(oPage, `window.reports.some(r => r.includes("mismatch"))`), false);
+      // `O`, same document: the break cuts a line that already carries a marker, and a DROPPED
+      // marker there is still a defect - the claim that must survive this fix.
+      await evaluate(oPage, `window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
+      check("O: a break at a line START still lands",
+        await evaluate(oPage, `window.driver.insertParagraphAt(window.editor, 8)`), true);
+      check("...leaving the document it asked for",
+        await evaluate(oPage, "window.readDriver()"), "aaa\nbbb\n\nccc");
+      try { oPage.close(); } catch { /* ignore */ }
     }
     {
       // THE BAN, pinned. A host that answers one newline with two produces a different document;

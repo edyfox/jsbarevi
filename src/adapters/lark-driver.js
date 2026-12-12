@@ -841,9 +841,10 @@ export const larkDriver = {
    *   - the model must be readable, addressable, and agree with the document (else refuse);
    *   - the break must be the host's shape - `insertEnter()` plus `insertLineMarker(attrs)` - and
    *     the class that builds it must be reachable (else `no-structural-api` and refuse);
-   *   - the RAW model text after the write must be exactly our text plus one newline, and the touched
-   *     lines must have been re-keyed and re-rendered (`_forceRefresh`), else the model is restored
-   *     and the gesture refused;
+   *   - the VISIBLE text after the write must be exactly our text plus one newline, the line count
+   *     must have grown by one, and a marker the source line had must not be dropped (an ADDED
+   *     marker is the host's own structural treatment - see the verdict below), else the model is
+   *     restored and the gesture refused;
    *   - only then is the caret written, in the same model coordinates.
    *
    * A configuration flag on top of that was a second, weaker guard: it made the gesture look banned
@@ -890,15 +891,33 @@ export const larkDriver = {
       // THE VERDICT, in the host's own terms. A break adds TWO model cells - the line break AND the
       // line marker copied from the source line - so "raw text plus one newline" can never match and
       // would reject every correct break (measured live: mismatch-restored on every press). Content
-      // is the VISIBLE text, which is exactly one newline longer, and the new line must carry the
-      // source line's marker. Anything else - a marker character leaking into other lines, extra
-      // lines, lost text - fails all three and is repaired below.
+      // is the VISIBLE text, which is exactly one newline longer.
+      //
+      // THE MARKER, corrected against live evidence (2026-12-12 15:34). The claim used to be "the
+      // new line carries the SOURCE line's marker", and that is not what the host does: it CREATES a
+      // marker for the line the break produces. So `o` (a break at the END of line 0, the one line a
+      // fresh composer never marks) was reported as `newMarked:true, wantMarked:false` - a CORRECT
+      // edit refused and restored, on every press, while `O` (a break at a line START, inside an
+      // already-marked line) agreed by accident. Live raw after the refused `o`:
+      //   "aaa\n*\n*bbb\n*test\n*ccc\n"   line 0 unmarked, every created line marked.
+      // What is actually a defect is a marker the host DROPS from a source line that had one; a
+      // marker it ADDS is its own structural treatment and none of our business.
       const linesNow = tableNow ? tableNow.rows.length : -1;
       const grew = linesNow === table.rows.length + 1;
-      const newMarked = tableNow ? !!tableNow.rows[hostLineIndex(tableNow, hostFrom) + 1]?.marker : false;
+      // WHICH of the two lines carries the marker depends on WHERE the break is, and predicting the
+      // index was wrong: at a line START the created line is AT the split index (the content moves
+      // down), at a line END it is AFTER it. Live 2026-12-12 15:34 pinned the first half:
+      //   o  (end of the unmarked line 0) -> raw "aaa\n*\n*bbb\n*test\n*ccc\n", new line marked
+      // and the fixture pinned the second. So the claim is about the PAIR, which is position-free:
+      // the break must have produced a line the host marked, and it must not have dropped one the
+      // source had (searched over both).
+      const at = hostLineIndex(tableNow, hostFrom);
+      const pair = [tableNow && tableNow.rows[at], tableNow && tableNow.rows[at + 1]];
+      const newMarked = pair.some((r) => !!(r && r.marker));
       const wantMarked = table.rows[hostLineIndex(table, hostFrom)]?.marker === true;
-      if (after === want && grew && newMarked === wantMarked) {
-        reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60) });
+      const markerOk = wantMarked ? newMarked : true;   // a DROPPED marker is the defect; an ADDED one is the host's
+      if (after === want && grew && markerOk) {
+        reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60), newMarked, wantMarked });
         return true;
       }
       // THE HOST PRODUCED A DIFFERENT DOCUMENT. Put the model back where it was, through the
@@ -912,7 +931,7 @@ export const larkDriver = {
       reportBreak({ fixed: restored ? "mismatch-restored" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: String(after).slice(0, 60),
         // WHY it failed, not just that it did: content, line count and the new line's marker are
         // three independent claims, and "mismatch" alone cost a night of guessing (2026-12-12).
-        sameText: after === want, grew, linesWas: table.rows.length, linesNow, newMarked, wantMarked, rawNow: String(rawNow || "").slice(0, 40) });
+        sameText: after === want, grew, linesWas: table.rows.length, linesNow, newMarked, wantMarked, markerOk, rawNow: String(rawNow || "").slice(0, 40) });
       return false;
     }
     const snapshot = () => dom.getFlatText(el);

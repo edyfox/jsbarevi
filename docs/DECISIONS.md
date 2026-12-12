@@ -2131,3 +2131,42 @@ noticed because every session since ran `test:ce` (the suite being changed) and 
 `focusAndAttach` now catches the timeout and lets the boolean carry the verdict. A hardening that
 changes an interface has to be swept for the callers that relied on the old contract - including the
 ones that relied on it being WORSE.
+
+**0.15.1: `o` and `O` are the same gesture — the VERDICT was what differed (live, 2026-12-12 15:34).**
+
+First live run of 0.15.0: `O` worked, `o` did nothing at all. The beacon answered in one press, with
+the fields 0.15.0 added for exactly this:
+
+```
+o  offset 3  sameText:true  grew:true  linesWas:4  linesNow:5  newMarked:true  wantMarked:false
+             rawNow "aaa\n*\n*bbb\n*test\n*ccc\n"
+O  offset 8  fixed:"ok"
+```
+
+The content was EXACTLY right and we restored it. `o` and `O` are the same call at different
+offsets - a break at a line START for `O`, at a line END for `o` - so the difference was never in
+the mechanism. It was the verdict's marker claim: "the new line carries the SOURCE line's marker".
+The host does not copy it, it CREATES one for the line the break produces. A composer's FIRST line
+has no marker, and `o` on that line was therefore reported as a mismatch - `newMarked:true,
+wantMarked:false` - on every press, while `O` inside an already-marked line agreed by accident.
+
+Two corrections:
+
+- The claim is now about the PAIR the split produces, because which of the two lines is the created
+  one depends on where the break is: at a line START the content moves down and the created line is
+  AT the split index; at a line END it is AFTER it. Predicting the index was the second mistake, and
+  the `O` case in the new fixture caught it immediately.
+- Only a DROPPED marker is a defect. A marker the host ADDS is its own structural treatment: if the
+  source line had one, the pair must still have one; if it did not, anything goes.
+
+Pinned by `/larkmodel?lmkrnew&clean`: an unmarked first line and a host that hands a non-empty
+`getLineAttributes().toMap()` to `insertLineMarker`, so a break at the end of line 0 creates a
+MARKED line - the shape that failed live. The same fixture pins `O` at a line start.
+
+The fixture also had to stop lying: `setLines` now resets the marker set (a replaced document has no
+history) and the marker character is stripped from EVERY marked line, not just line 0 - the stale
+set put a literal `*` into the document (`**bbb`) on the second edit. The `?leak` mode is
+unaffected on purpose: a literal `*` on an UNMARKED line is content, and that is the defect it
+exists to catch.
+
+Test count 239 / 0.
