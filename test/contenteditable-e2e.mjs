@@ -2288,8 +2288,8 @@ async function main() {
       await waitFor(aPage, "!!window.ready", 10000);
       await evaluate(aPage, `document.getElementById("editor").focus()`);
       await sleep(150);
-      check("a mention is ONE character in the document we edit",
-        await evaluate(aPage, "window.readDriver()"), "test   test \nsecond");
+      check("a mention is ONE character in the document we edit, and it is NOT blank",
+        await evaluate(aPage, "window.readDriver()"), "test \uFFFC test \nsecond");
       check("...so the rulers agree and edits are not refused",
         await evaluate(aPage, "window.map().agree"), true);
       check("...and the atom is measured, not guessed",
@@ -2310,6 +2310,14 @@ async function main() {
       // The browser's flat space still counts the rendered name, so the caret has to be translated.
       check("the caret maps across a mention, in both directions",
         await evaluate(aPage, `(() => { window.driver.place(window.editor, 8); return window.driver.cursor(window.editor); })()`), 8);
+      // THE COMMAND THAT BROKE: a word motion must not treat the atom as a gap and delete through it.
+      await evaluate(aPage, `window.setLines(["test   test ", "second"]); window.reports.length = 0`);
+      check("a five-character delete at the start of the line lands",
+        await evaluate(aPage, `window.driver.deleteRange(window.editor, 0, 5)`), true);
+      // Exactly five characters are gone and the atom's CELL survives - which is the whole point of it
+      // being one non-blank character: a word motion cannot sweep it up with the word before it.
+      check("...removing exactly those five characters, not the mention with them",
+        await evaluate(aPage, "window.modelText()"), "  test \nsecond\n");
       try { aPage.close(); } catch { /* ignore */ }
       // THE LIVE 01:51 SHAPE: `own: null` - this composer exposes no line list at all, so the collapse
       // has to happen in the ROOT's flat text too. Without it the buffer holds the rendered name, the
@@ -2320,13 +2328,14 @@ async function main() {
       await sleep(150);
       check("a host with no line list says so", await evaluate(n2Page, `window.map().own === null`), true);
       check("...and a mention is still ONE character in the document",
-        await evaluate(n2Page, "window.readDriver()"), "test   test \nsecond");
+        await evaluate(n2Page, "window.readDriver()"), "test \uFFFC test \nsecond");
       check("...so the rulers still agree", await evaluate(n2Page, "window.map().agree"), true);
       check("...and x on the atom still deletes that cell",
         await evaluate(n2Page, `window.driver.deleteRange(window.editor, 5, 6)`), true);
       check("...leaving the rest of the line", await evaluate(n2Page, "window.readDriver()"), "test  test \nsecond");
       check("...and dd works in that draft too",
         await evaluate(n2Page, `(() => { window.setLines(["test   test ", "second"]); return window.driver.deleteRange(window.editor, 0, 13); })()`), true);
+      check("...leaving only the next line", await evaluate(n2Page, "window.readDriver()"), "second");
     }
     {
       // THE BAN, pinned. A host that answers one newline with two produces a different document;

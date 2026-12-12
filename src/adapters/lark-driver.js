@@ -301,7 +301,7 @@ function zoneDomText(zone, node) {
   // disagree about everything after it (see `measureAtoms`). And the host's empty-state hint is not
   // the document (see `placeholderOf`).
   try {
-    const text = nodes.map((n) => dom.textOfBlock(n, { atomsAs: " " })).join("\n");
+    const text = nodes.map((n) => dom.textOfBlock(n, ATOM_VIEW)).join("\n");
     return withoutPlaceholder(text, node ? placeholderOf(node) : null);
   } catch { return null; }
 }
@@ -346,8 +346,31 @@ const chromeOf = (node) => CHROME.get(node) || 0;
  *
  * An atom is ONE buffer character, whatever its rendered width.
  */
-/** How a model host's document sees an atom: one character, the same as its cell. */
-const ATOM_VIEW = { atomsAs: " " };
+/**
+ * WHAT AN ATOM LOOKS LIKE IN THE BUFFER: one character, and NOT whitespace.
+ *
+ * The model keeps one cell for an @mention and that cell reads as a space, so a buffer built from the
+ * model alone makes a mention look like a gap - and then `dw`, `dW`, `db` and every other motion that
+ * treats whitespace as a boundary delete straight through it. Measured live 2026-12-13 02:01: "any
+ * deletion removes the at-mention block".
+ *
+ * U+FFFC (object replacement) is exactly the character for this: one column, not blank, and it is what
+ * a plain-text projection of an object uses. Offsets are unchanged - one character either way - so the
+ * write path needs nothing.
+ */
+const ATOM_CHAR = "\uFFFC";
+const ATOM_VIEW = { atomsAs: ATOM_CHAR };
+
+/** Replace the character at each measured atom position with `ATOM_CHAR`. */
+function stampAtoms(text, node) {
+  if (text === null || text === undefined) return text;
+  const atoms = atomMapOf(node);
+  if (!atoms || !atoms.length) return text;
+  const starts = new Set(atoms.map((a) => a.start));
+  let out = "";
+  for (let i = 0; i < text.length; i++) out += starts.has(i) ? ATOM_CHAR : text[i];
+  return out;
+}
 
 const ATOMS = new WeakMap();
 const atomMapOf = (node) => ATOMS.get(node) || [];
@@ -399,11 +422,13 @@ function bufToDom(node, off) {
 }
 
 /** Does this zone's text describe the field, allowing for line markers? */
-function agreesWith(zone, raw, domText) {
+function agreesWith(zone, raw, domText, node) {
   if (raw === null || domText === null) return false;
-  if (sameText(raw, domText)) return true;
+  const own = node ? stampAtoms(raw, node) : raw;
+  if (sameText(own, domText)) return true;
   const table = markerTable(zone, raw);
-  return table.markers > 0 && sameText(table.visible, domText);
+  const visible = node ? stampAtoms(table.visible, node) : table.visible;
+  return table.markers > 0 && sameText(visible, domText);
 }
 
 /**
@@ -440,7 +465,7 @@ function zoneOf(node) {
     // marked composer never looks like it agrees and a stale zone outranks it. And the DOM side is
     // the zone's OWN lines when the host exposes them: the root also renders chrome (a quote
     // preview) that is not part of any draft, which would make every zone look like a disagreement.
-    if (agreesWith(entry, modelTextOf(entry), zoneDomText(entry, node) ?? domText)) {
+    if (agreesWith(entry, modelTextOf(entry), zoneDomText(entry, node) ?? domText, node)) {
       ZONES.set(node, cand.id);
       return { ...entry, from: entry.from + "+agree" };
     }
@@ -601,14 +626,18 @@ function readBoth(node) {
   if (ownDom !== null) domText = trimTrailingEmpties(ownDom);
   const raw = modelTextOf(zone);
   if (raw === null) return { text: domText === null ? "" : domText, zone, model: false, table: null };
+  // THE MODEL'S OWN TEXT, with each atom stamped as ONE NON-BLANK CHARACTER (see `ATOM_CHAR`): the
+  // buffer the engine edits, and the ruler every offset is expressed in.
+  const rawNow = stampAtoms(raw, node);
   if (domText === null) {
     const table0 = markerTable(zone, raw);
-    return { text: trimTrailingEmpties(table0.markers > 0 ? table0.visible : raw), zone, model: true, table: table0.markers > 0 ? table0 : null, blind: true };
+    return { text: trimTrailingEmpties(table0.markers > 0 ? stampAtoms(table0.visible, node) : rawNow), zone, model: true, table: table0.markers > 0 ? table0 : null, blind: true };
   }
-  if (sameText(raw, domText)) return { text: trimTrailingEmpties(raw), zone, model: true, table: null };
+  if (sameText(rawNow, domText)) return { text: trimTrailingEmpties(rawNow), zone, model: true, table: null };
   const table = markerTable(zone, raw);
-  if (table.markers > 0 && sameText(table.visible, domText)) {
-    return { text: trimTrailingEmpties(table.visible), zone, model: true, table };
+  const visibleMarked = stampAtoms(table.visible, node);
+  if (table.markers > 0 && sameText(visibleMarked, domText)) {
+    return { text: trimTrailingEmpties(visibleMarked), zone, model: true, table };
   }
   return { text: domText, zone, model: false, stale: true, table };
 }
@@ -691,7 +720,7 @@ function settleWrite(node, zone, prevText, nextText) {
   const model = modelTextOf(zone);
   if (view === null || model === null) return true;          // nothing to compare against
   const table = markerTable(zone, model);
-  const visible = table.markers > 0 ? table.visible : model;
+  const visible = stampAtoms(table.markers > 0 ? table.visible : model, node);
   const modelHas = sameText(visible, nextText);
   const viewHas = sameText(view, nextText);
   if (modelHas && viewHas) return true;
@@ -738,7 +767,7 @@ function applyRange(node, from, to, text) {
       why: "stale-model", from, to, len: Math.max(0, to - from),
       zone: zone ? String(zone.zoneId).slice(0, 8) : null,
       zoneFrom: zone ? zone.from : null,
-      model: String(modelTextOf(zone) ?? "").slice(0, 60),
+      model: String(stampAtoms(modelTextOf(zone) ?? "", node)).slice(0, 60),
       dom: String(rootText).slice(0, 60),
       // The zone's own lines, when the host exposes them: a difference between `own` and `dom`
       // is composer chrome (a quote preview), and it is NOT a stale model.
@@ -1035,7 +1064,7 @@ export const larkDriver = {
       // belongs to no draft, and comparing against it refuses every gesture in a reply.
       const ownText = zoneDomText(zone, el);
       const against = ownText === null ? dom.getFlatText(el, ATOM_VIEW) : ownText;
-      if (!agreesWith(zone, raw, against)) {
+      if (!agreesWith(zone, raw, against, el)) {
         // The rulers disagree even after a flush: report both, so the next diagnosis has the text.
         reportBreak({ fixed: "no-agreement", offset, model: JSON.stringify(raw).slice(0, 60), dom: JSON.stringify(against).slice(0, 60) });
         return false;

@@ -2335,3 +2335,27 @@ COMMENT is code**, because the template is evaluated before the browser sees it.
 comment becomes a real newline, ends the comment, and the rest of the line is parsed as JavaScript -
 a syntax error in a file that parses perfectly as source. That is the same hazard as a backtick, and
 `tools/check-fixture-literals.mjs` now names the line for both.
+
+**0.17.3: an atom is one character, and it is NOT BLANK.** (live, 2026-12-13 02:02)
+
+Edward: "any deletion removes the at-mention block, but at least all editing operations continue
+working." The second half is the atom collapse from 0.17.2 doing its job. The first half is the model's
+own cell: a mention's cell reads as a SPACE (`"test   test "`), so a buffer built from the model alone
+makes a mention look like a gap - and every motion that treats whitespace as a boundary (`dw`, `dW`,
+`db`, `dap`...) deletes straight through it. The engine was not deleting the mention; it was deleting
+what it believed was empty space between two words.
+
+The buffer now shows each atom as **U+FFFC** (object replacement): one column, not blank, the standard
+character for a plain-text projection of an object.
+
+- the DOM side collapses an atom to the same character (`ATOM_VIEW`), so the rulers still agree;
+- the MODEL side is stamped BY POSITION (`stampAtoms`) at the offsets `measureAtoms` already
+  measured - one character either way, so **not a single offset changes** and the write path needs
+  nothing;
+- `agreesWith`, `readBoth`, `settleWrite` and the stale report all speak that one character.
+
+Pinned by `/larkmodel?atom&clean`: the document reads `test <FFFC> test`, a five-character delete at
+the start of the line removes exactly five characters and leaves the cell, and `x` on the cell still
+deletes the whole mention (which is the host's own whole-cell edit, and correct).
+
+Test count 277 / 0.
