@@ -2361,6 +2361,16 @@ async function main() {
       check("pasting the buffer's placeholder is refused, not written",
         await evaluate(adPage, `window.driver.insertTextAt(window.editor, 0, "x \\uFFFC")`), false);
       check("...and the document is untouched", await evaluate(adPage, `window.modelText()`), "a\nb\n");
+      // ...BUT A LITERAL U+FFFC IN THE DOCUMENT IS CONTENT. A draft damaged by an older build carries one
+      // as a character, and refusing every write there wedges the composer for good (live 2026-12-13
+      // 03:20: the model and the view both held "￼   " and nothing could be edited).
+      await evaluate(adPage, `window.setLines(["a\\uFFFCb", "second"]); window.reports.length = 0`);
+      check("a document carrying a literal U+FFFC reads as itself",
+        await evaluate(adPage, "window.readDriver()"), "a\uFFFCb\nsecond");
+      check("...and a re-seed carrying that same character is allowed",
+        await evaluate(adPage, `window.driver.reconcile(window.editor, "a\\uFFFCb\\nsecond")`), true);
+      check("...and an edit in that document still lands",
+        await evaluate(adPage, `window.driver.deleteRange(window.editor, 0, 1)`), true);
       // THE DOUBLED VIEW: the host left its replaced render in the root, so reading it returns the
       // whole document TWICE and every o/O refused with no-agreement (live 2026-12-13 02:44).
       const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?doubled&clean`);

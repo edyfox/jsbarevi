@@ -2436,3 +2436,27 @@ A buffer character is a READING. It may never become a WRITE. That is now enforc
 sites (`reseedModel`, `insertTextAt`, `insertWithBreaks`), and each refusal reports why.
 
 Test count 292 / 0.
+
+**0.17.7: a literal U+FFFC in the document is CONTENT, not our stamp.**
+
+After 0.17.6 the field went dead in one draft. The beacon:
+
+```
+stale-model {"model":"aaa\n\n￼   \nccc\n\n\n","dom":"aaa\n\n￼   \nccc\n\n￼"}
+reconciled  {"why":"atom-document","healed":false,"len":16}   ... then every edit refused
+```
+
+That draft carries LITERAL U+FFFC characters - damage from the 0.17.5 build, when the heal wrote the
+placeholder into it - and the model had lost a trailing mention besides. The document itself is damaged;
+no code can infer what those characters were. But the guards made it worse: they refused every re-seed
+whose text contained U+FFFC, so a document that legitimately holds one (damaged, or pasted) could never
+be edited again.
+
+`writesStamp(node, text)` tells the two apart by asking the MODEL: at each position where the text holds
+U+FFFC, the host's own text either holds the same character (content - safe to write) or does not (our
+stamp - never write it). It gates both the re-seed and the inserts.
+
+So the rule from 0.17.6 survives - a buffer character may never become a write - without making a
+damaged draft uneditable. The corrupted characters still have to be removed by hand: that is text now.
+
+Test count 295 / 0.

@@ -377,13 +377,30 @@ const ATOM_CHAR = "\uFFFC";
 const ATOM_VIEW = { atomsAs: ATOM_CHAR };
 
 /** Replace the character at each measured atom position with `ATOM_CHAR`. */
-/** Does this string carry a character that only exists in the BUFFER? Then it is not content. */
-function hasAtomChar(text) {
-  if (text === null || text === undefined) return false;
-  const s = String(text);
+/**
+ * WOULD THIS TEXT PUT OUR STAMP INTO THE DOCUMENT, or is that U+FFFC the document's own character?
+ *
+ * Both look identical in the string, and telling them apart matters in both directions: a `ggdG` leaves
+ * our stamp in the buffer with no atom in the DOM (writing it in is corruption), while a document that
+ * already carries a literal U+FFFC - a draft damaged by an older build, or one somebody pasted - must
+ * still be editable (refusing there wedges the composer forever).
+ *
+ * The MODEL is the witness: at each position where the text holds U+FFFC, the host's own text either
+ * holds the same character (content, safe to write) or does not (our stamp, never write it).
+ */
+function writesStamp(node, text) {
+  const s = String(text === null || text === undefined ? "" : text);
   if (s.indexOf(ATOM_CHAR) === -1) return false;
-  reportRange({ why: "atom-in-insert", len: s.length });
-  return true;
+  const zone = zoneOf(node);
+  if (!zone) return true;                       // cannot tell: assume the worst
+  const raw = modelTextOf(zone);
+  if (raw === null) return true;
+  const model = stampAtoms(raw, node);
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== ATOM_CHAR) continue;
+    if (model[i] !== ATOM_CHAR) return true;
+  }
+  return false;
 }
 
 function stampAtoms(text, node) {
@@ -765,7 +782,7 @@ function reseedModel(node, visibleText) {
     // placeholder was written straight into the document as text (live 2026-12-13 03:10:35,
     // `actual:"￼"`, then `reconciled healed:true len:1`). A re-seed is a WRITE: it may never carry a
     // character that only exists in the buffer.
-    if (atomMapOf(node).length || String(visibleText).indexOf(ATOM_CHAR) !== -1) {
+    if (atomMapOf(node).length || writesStamp(node, visibleText)) {
       reportRange({ why: "atom-document", healed: false });
       return false;
     }
@@ -1100,12 +1117,12 @@ export const larkDriver = {
   backspaceViaKey: (el, at) => dom.backspaceViaKey(el, at),
   insertTextAt(el, offset, str) {
     if (!modelOn()) return dom.insertTextAt(el, offset, str);
-    if (hasAtomChar(str)) return false;            // see `hasAtomChar`: a buffer character is not content
+    if (writesStamp(el, str)) return false;        // see `writesStamp`: a buffer character is not content
     return applyRange(el, offset, offset, str);
   },
   insertWithBreaks(el, offset, text) {
     if (!modelOn()) return dom.insertWithBreaks(el, offset, text);
-    if (hasAtomChar(text)) return false;
+    if (writesStamp(el, text)) return false;
     // The host normalises EOLs itself (`insertData` calls its own `normalizeEOL`), so a
     // "\n" here becomes the host's own block split, not a <br> we invented.
     return applyRange(el, offset, offset, text);
