@@ -2409,3 +2409,30 @@ Pinned by `/larkmodel?doubled&clean`: the root renders the document twice, the d
 model's once, the rulers agree, and `o` lands with `dom-doubled` in the beacon.
 
 Test count 287 / 0.
+
+**0.17.6: the buffer's placeholder must never be WRITTEN — anywhere.**
+
+Edward: "ggdG gives me ￼". The beacon:
+
+```
+edit-reverted {"from":0,"to":14,"prev":"a\n￼ \ntest\n\naaa","next":"","actual":"￼"}
+lark-range    {"why":"reconciled","healed":true,"len":1}
+```
+
+The 0.17.4 guard was not enough, and the beacon shows exactly why: it refused when the DOM still held an
+atom, but a `ggdG` makes LARK DELETE THE CHIP while the buffer keeps reading U+FFFC. The measured atom map
+was empty, the re-seed's text still contained the placeholder, and it was written into the draft as
+content (`actual:"￼"`, then the heal reported success).
+
+Two rules, both about the same asymmetry:
+
+- **a re-seed is refused when its TEXT contains `ATOM_CHAR`**, not only when the composer still holds an
+  atom - after a delete-everything the map is empty and the text is the only witness;
+- **an insert is refused when its text contains `ATOM_CHAR`** (`hasAtomChar`), because `p` after yanking a
+  line that held a mention carries the placeholder in the register and typing it would put a ￼ in the
+  draft.
+
+A buffer character is a READING. It may never become a WRITE. That is now enforced at all three write
+sites (`reseedModel`, `insertTextAt`, `insertWithBreaks`), and each refusal reports why.
+
+Test count 292 / 0.

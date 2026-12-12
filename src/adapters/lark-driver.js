@@ -377,6 +377,15 @@ const ATOM_CHAR = "\uFFFC";
 const ATOM_VIEW = { atomsAs: ATOM_CHAR };
 
 /** Replace the character at each measured atom position with `ATOM_CHAR`. */
+/** Does this string carry a character that only exists in the BUFFER? Then it is not content. */
+function hasAtomChar(text) {
+  if (text === null || text === undefined) return false;
+  const s = String(text);
+  if (s.indexOf(ATOM_CHAR) === -1) return false;
+  reportRange({ why: "atom-in-insert", len: s.length });
+  return true;
+}
+
 function stampAtoms(text, node) {
   if (text === null || text === undefined) return text;
   const atoms = atomMapOf(node);
@@ -751,7 +760,12 @@ function reseedModel(node, visibleText) {
     // string can express a cell. Re-seeding therefore turns the mention into a literal U+FFFC in the
     // user's own draft - measured live 2026-12-13: "at-mention becomes ￼ this time". Losing a heal is
     // recoverable; writing a placeholder into somebody's message is not.
-    if (atomMapOf(node).length) {
+    // ...AND THE TEXT ITSELF CAN CARRY THE PLACEHOLDER, which the measured atoms do NOT catch: after a
+    // `ggdG` LARK DELETES THE CHIP but the buffer still reads it as U+FFFC, so the map is empty and the
+    // placeholder was written straight into the document as text (live 2026-12-13 03:10:35,
+    // `actual:"￼"`, then `reconciled healed:true len:1`). A re-seed is a WRITE: it may never carry a
+    // character that only exists in the buffer.
+    if (atomMapOf(node).length || String(visibleText).indexOf(ATOM_CHAR) !== -1) {
       reportRange({ why: "atom-document", healed: false });
       return false;
     }
@@ -1086,10 +1100,12 @@ export const larkDriver = {
   backspaceViaKey: (el, at) => dom.backspaceViaKey(el, at),
   insertTextAt(el, offset, str) {
     if (!modelOn()) return dom.insertTextAt(el, offset, str);
+    if (hasAtomChar(str)) return false;            // see `hasAtomChar`: a buffer character is not content
     return applyRange(el, offset, offset, str);
   },
   insertWithBreaks(el, offset, text) {
     if (!modelOn()) return dom.insertWithBreaks(el, offset, text);
+    if (hasAtomChar(text)) return false;
     // The host normalises EOLs itself (`insertData` calls its own `normalizeEOL`), so a
     // "\n" here becomes the host's own block split, not a <br> we invented.
     return applyRange(el, offset, offset, text);

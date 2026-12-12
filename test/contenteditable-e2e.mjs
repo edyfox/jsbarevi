@@ -2347,6 +2347,20 @@ async function main() {
         await evaluate(adPage, `window.modelText().includes("\\uFFFC")`), false);
       check("...and the mention element still there",
         await evaluate(adPage, `!!document.querySelector("[data-meta-block-props]")`), true);
+      // ...AND THE TEXT ITSELF: after a `ggdG` the chip is GONE from the DOM, so the atom map is empty
+      // while the buffer still reads U+FFFC. Writing that back as text is how a ￼ ended up in a draft
+      // (live 2026-12-13 03:10:35: actual "￼", then "reconciled healed:true len:1").
+      await evaluate(adPage, `window.setLines(["a", "b"]); window.reports.length = 0`);
+      check("a re-seed carrying the buffer's placeholder is refused",
+        await evaluate(adPage, `window.driver.reconcile(window.editor, "x \\uFFFC y")`), false);
+      check("...and says why", await evaluate(adPage, `window.reports.some(r => r.includes("atom-document"))`), true);
+      check("...leaving the host's document untouched",
+        await evaluate(adPage, `window.modelText()`), "a\nb\n");
+      // The same character cannot go in the other direction either: `p` after yanking a line that held
+      // a mention has U+FFFC in the register, and typing it would put a placeholder in the draft.
+      check("pasting the buffer's placeholder is refused, not written",
+        await evaluate(adPage, `window.driver.insertTextAt(window.editor, 0, "x \\uFFFC")`), false);
+      check("...and the document is untouched", await evaluate(adPage, `window.modelText()`), "a\nb\n");
       // THE DOUBLED VIEW: the host left its replaced render in the root, so reading it returns the
       // whole document TWICE and every o/O refused with no-agreement (live 2026-12-13 02:44).
       const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?doubled&clean`);
