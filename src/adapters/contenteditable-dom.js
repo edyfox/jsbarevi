@@ -549,7 +549,10 @@ export function insertWithBreaks(el, offset, text) {
  */
 export function atomicSpans(el) {
   const spans = [];
-  for (const node of el.querySelectorAll('[contenteditable="false"], [data-mention], img')) {
+  // `[data-meta-block-props]` is how editor-kit marks an @mention cell in the DOM (read from
+  // `main-window.asar` 2026-12-12: `s.setAttribute("data-meta-block-props", "mentionBlock")`), and
+  // the host refuses to let that cell be edited character by character.
+  for (const node of el.querySelectorAll('[contenteditable="false"], [data-mention], [data-meta-block-props], img')) {
     const start = flatOffsetAt(el, node.parentNode, childIdx(node));
     spans.push({ start, end: start + countChars(node), node });
   }

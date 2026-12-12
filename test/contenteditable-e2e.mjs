@@ -637,6 +637,12 @@ const LARK_MODEL_HOST = `<!doctype html>
   // so a break at the END of line 0 produces 'newMarked:true, wantMarked:false' - a correct edit
   // that the old verdict read as a mismatch and restored.
   const lmkrNew = q.has("lmkrnew");
+  // A HOST THAT ACCEPTS THE EDIT AND DOES NOT REPAINT IT - the live poison (2026-12-12 01:59:24): a
+  // 'dd' emptied the MODEL while the document kept the text, and from then on every command
+  // refused. One repaint is refused, then the host behaves normally again, so a test can prove both
+  // that the write is dropped AND that the field is left usable.
+  const splitWrite = q.has("splitwrite");
+  let freezeRepaints = 0;
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -780,7 +786,10 @@ const LARK_MODEL_HOST = `<!doctype html>
   // inconsistent and build a new one (see window.detachNode); the model does not move with it, and
   // nothing may be written into the discarded tree.
   let liveRoot = el;
-  const paint = () => {
+  const paint = (force) => {
+    // The host applied a change and did not repaint it: the model and the view now describe two
+    // different documents. 'force' is the host's own setText, which does repaint.
+    if (!force && freezeRepaints > 0) { freezeRepaints--; return; }
     liveRoot.textContent = "";
     if (quoteText) {
       // The host's own "this is not a line" marker: 'zone.getNode()' filters on it.
@@ -907,7 +916,7 @@ const LARK_MODEL_HOST = `<!doctype html>
       if (s.endsWith("\\n")) lines.pop();
       if (!lines.length) lines = [""];
       sel = { start: { zoneId, line: 0, offset: 0 }, end: { zoneId, line: 0, offset: 0 } };
-      paint();
+      paint(true);
     },
   };
   if (lag) {
@@ -965,7 +974,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   window.handle = attach(el, { editorUrl: "", driver: larkDriver, policy: { onHostRevert: "drop", lineOpenFallback: "refuse" } });
   window.editor = el;
   window.driver = larkDriver;
-  window.setLines = (arr) => { marked.clear(); if (markerOn) marked.add(0); host.setText(arr.join("\\n")); };
+  window.setLines = (arr) => { marked.clear(); if (markerOn) marked.add(0); freezeRepaints = splitWrite ? 1 : 0; host.setText(arr.join("\\n")); };
   window.modelText = () => modelText();
   window.readDriver = () => larkDriver.read(el);
   window.map = () => larkModelMap(el);
@@ -1210,6 +1219,44 @@ async function main() {
     // build-info at bundle time, so neither can be a hard-coded literal.
     check("status line carries this harness's number",
       (await evaluate(page, "document.querySelector('.jsbarevi-line').textContent")).startsWith(`jsbarevi ${HARNESS} ${HARNESS_VERSION}+`), true);
+    // ---------------------------------------------------------------------
+    // AN ATOM CELL IS A CARET, NOT A SELECTION.
+    //
+    // A host that will not let a mention chip be edited character by character selects the WHOLE
+    // chip when the caret enters it (Lark's at-mention, Edward 2026-12-12). Read as a range, every
+    // cursor step across a chip entered visual mode and broke the next command. The rule: a
+    // selection that is EXACTLY one atom is the caret; anything LARGER is still a selection.
+    // ---------------------------------------------------------------------
+    console.log("\n\x1b[1man atom cell is a caret, not a selection\x1b[0m");
+    await evaluate(page, `(() => {
+      const el = document.getElementById('editor');
+      el.innerHTML = 'hello <span contenteditable="false" data-mention="file">@a.ts</span> tail';
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+      window.selAtom = (wider) => {
+        const chip = el.querySelector('[data-mention]');
+        const r = document.createRange();
+        if (wider) { r.setStart(chip.previousSibling, 0); r.setEndAfter(chip); }
+        else { r.selectNode(chip); }
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        document.dispatchEvent(new Event("selectionchange"));
+        return true;
+      };
+      return true;
+    })()`);
+    await sleep(80);
+    await focus();
+    await evaluate(page, "window.selAtom(false)");
+    await sleep(120);
+    check("a selection that is exactly one atom stays NORMAL",
+      await evaluate(page, "window.handle.engine.mode"), "NORMAL");
+    check("...with the cursor on the atom's first position",
+      await evaluate(page, "window.handle.engine.cursor"), 6);
+    await evaluate(page, "window.selAtom(true)");
+    await sleep(120);
+    check("a selection LARGER than the atom is visual",
+      await evaluate(page, "window.handle.engine.mode"), "VISUAL");
+    await typeKeys(page, "<Esc>");
+    await sleep(60);
     // ---------------------------------------------------------------------
     // `<C-r>{register}` in a rich composer.
     //
@@ -2125,6 +2172,32 @@ async function main() {
       check("...leaving the document it asked for",
         await evaluate(oPage, "window.readDriver()"), "aaa\nbbb\n\nccc");
       try { oPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // A HOST THAT ACCEPTS THE EDIT AND NEVER REPAINTS IT. Live 2026-12-12 01:59:24: `dd` on the
+      // whole draft emptied the model (`"*\n"`) while the document kept the text, and from that
+      // press on EVERY command refused - the composer was dead until reload. That is the one
+      // failure that makes the harness unusable rather than merely limited.
+      //
+      // A write the screen does not show is not a write: the model goes back to what the user can
+      // see, the edit is refused, and the field stays usable.
+      const sPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?splitwrite&clean`);
+      await waitFor(sPage, "!!window.ready", 10000);
+      await evaluate(sPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(sPage, `window.setLines(["aaa","bbb"]); window.reports.length = 0`);
+      check("a write the host never repaints is refused",
+        await evaluate(sPage, `window.driver.deleteRange(window.editor, 0, 7)`), false);
+      check("...the document is the one the user was looking at",
+        await evaluate(sPage, "window.readDriver()"), "aaa\nbbb");
+      check("...the model was put back on it, and it says so",
+        await evaluate(sPage, `JSON.stringify([window.map().agree, window.reports.some(r => r.startsWith("lark-range|") && r.includes("write-reverted") && r.includes('"healed":true'))])`),
+        JSON.stringify([true, true]));
+      check("...so the very next command works instead of refusing forever",
+        await evaluate(sPage, `window.driver.deleteRange(window.editor, 0, 1)`), true);
+      check("...and removes exactly what it asked for",
+        await evaluate(sPage, "window.readDriver()"), "aa\nbbb");
+      try { sPage.close(); } catch { /* ignore */ }
     }
     {
       // THE BAN, pinned. A host that answers one newline with two produces a different document;

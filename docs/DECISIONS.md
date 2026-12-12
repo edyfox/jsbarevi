@@ -2170,3 +2170,55 @@ unaffected on purpose: a literal `*` on an UNMARKED line is content, and that is
 exists to catch.
 
 Test count 239 / 0.
+
+**0.7.0 engine / 0.16.0 lark: an atom cell is a caret, and a write must land in BOTH places.**
+
+Two things that make the harness unusable for daily driving rather than merely limited. Both were
+named by Edward on 2026-12-12 as feature-breaking, and only one of them needed a live run.
+
+**1. A write the screen does not show is not a write.** Live 01:59:24: `dd` on the whole draft emptied
+the MODEL (`"*\n"`) while the document kept `This / '' / is / a / test.`, and from that press on EVERY
+command refused - the composer was dead until it was reloaded. The host had accepted the change in its
+model and never repainted it; our read then preferred the view, so the two rulers disagreed forever.
+
+`settleWrite` now runs after every model write and judges the pair, not the model alone:
+
+- both sides show the edit -> done (the normal case, unchanged);
+- the view has it and the model does not -> repair the model silently (`reseedModel`, the host's own
+  `setText`), the user sees the edit either way;
+- the model has it but the view is still showing the document as it was BEFORE -> the host refused to
+  repaint. Put the model back on what the user can see, report `write-reverted`, and refuse the edit.
+  A dropped edit is recoverable; a split pair is not.
+
+Pinned by `/larkmodel?splitwrite&clean`: the host accepts the next edit and does not repaint it, then
+behaves normally again. The test asserts the write is refused, the document is unchanged,
+`healed:true`, and that the VERY NEXT command works - which is the property that was broken.
+
+**2. An atom cell is a caret, not a selection (Edward's rule).** Lark will not let an @mention be
+edited character by character: when the caret enters the cell the host selects the WHOLE cell. Our
+engine reads any host selection as visual mode, so every cursor step across a mention entered visual
+and the next command broke.
+
+The rule, as given: a selection that is EXACTLY one atom cell is the caret; a selection LARGER than
+that is the user's own and still goes visual. Implemented as `atomCovering(el, from, to)` on the
+driver - tested against the DOM's own atom span, BEFORE any model/marker/chrome arithmetic, because
+"is this exactly one cell" is a question about the DOM and its answer is exact there. Both drivers
+implement it (`dom.atomicSpans` gains `[data-meta-block-props]`, which is how editor-kit marks a
+mention cell: `s.setAttribute("data-meta-block-props", "mentionBlock")`).
+
+Two details that matter:
+
+- the caret is placed at the atom's FIRST buffer position, and the selection is deliberately NOT
+  written back: the host already has that cell selected, and answering its own selection with another
+  one is the loop that cost 0.10.8. The range is recorded as expected instead, so the echo is a no-op.
+- the broader "the model holds placeholder cells where the view holds a name" divergence is NOT fixed
+  by this. Motions across a mention are still arithmetic between two rulers; the map now reports a
+  line's own leaves (`leaves:[{n,t}]`, first two lines) and re-reports itself whenever the field holds
+  an atom, so the shape arrives from ordinary use instead of a special run.
+
+Also: `tools/check-fixture-literals.mjs`, wired into `test:ce` and `test:all`. The fixture host is one
+template literal, so a backtick inside a comment there ends the string and the rest of the comment is
+parsed as code - four times in one day, each arriving as `SyntaxError: Unexpected identifier 'dd'`
+after a build stamp. The guard names the truncation line in one second.
+
+Test count 247 / 0.

@@ -547,6 +547,62 @@ function insertThrough(zone, body) {
 }
 
 /**
+ * Put the HOST's model back on what the user can SEE.
+ *
+ * The host can accept a change in its model and never repaint (measured live 2026-12-12 01:59:24:
+ * a `dd` on the whole draft emptied the model to `"*\n"` while the document kept
+ * `"This / '' / is / a / test."`). After that the two rulers disagree for the rest of the session,
+ * every command refuses, and the composer is dead until it is reloaded - the one failure that makes
+ * the harness unusable rather than merely limited.
+ *
+ * The screen is the authority here: the host already decided not to show the edit. `setText` is the
+ * host's own document setter (the break repair path uses it too), so this is not a DOM write wearing
+ * a model's clothes.
+ */
+function reseedModel(node, visibleText) {
+  try {
+    const zone = zoneOf(node);
+    if (!zone || !zone.host || typeof zone.host.setText !== "function") return false;
+    zone.host.setText(String(visibleText));
+    const fresh = zoneOf(node);
+    const now = fresh ? modelTextOf(fresh) : null;
+    if (now === null) return false;
+    const table = markerTable(fresh, now);
+    return sameText(table.markers > 0 ? table.visible : now, visibleText);
+  } catch { return false; }
+}
+
+/**
+ * DID THE WRITE LAND IN BOTH PLACES? A write is model + the host's own repaint; content without the
+ * repaint is indistinguishable from corruption, because the next edit compares the two.
+ *
+ * Returns false only for the one shape that must not be kept: the model took the edit and the screen
+ * is still showing the document as it was BEFORE it. That is the host refusing to repaint, and
+ * keeping it poisons the field. Both other disagreements are left to the adapter, which owns the
+ * revert policy.
+ */
+function settleWrite(node, zone, prevText, nextText) {
+  const view = zoneDomText(zone);
+  const model = modelTextOf(zone);
+  if (view === null || model === null) return true;          // nothing to compare against
+  const table = markerTable(zone, model);
+  const visible = table.markers > 0 ? table.visible : model;
+  const modelHas = sameText(visible, nextText);
+  const viewHas = sameText(view, nextText);
+  if (modelHas && viewHas) return true;
+  if (!modelHas && viewHas) {
+    // The model lagged the document: repair it silently, the user sees the edit either way.
+    reseedModel(node, view);
+    return true;
+  }
+  if (!modelHas) return true;                               // neither side has it: the adapter judges
+  if (!sameText(view, prevText)) return true;               // the view moved somewhere else: ditto
+  const healed = reseedModel(node, view);
+  reportRange({ why: "write-reverted", len: nextText.length, healed });
+  return false;
+}
+
+/**
  * One ranged change, through the host's own pipeline.
  *
  * Order matters: the model range first (exact for every shape, including cross-line ones),
@@ -591,9 +647,10 @@ function applyRange(node, from, to, text) {
     const table = ruler.table;
     const hFrom = table ? hostOffsetOf(table, from) : from;
     const hTo = table ? hostOffsetOf(table, to) : to;
+    const nextText = ruler.text.slice(0, from) + body + ruler.text.slice(to);
     if (setRange(zone, hFrom, hTo - hFrom) && insertThrough(zone, body)) {
       refreshLines(zone, from, to);
-      return true;
+      return settleWrite(node, zone, ruler.text, nextText);
     }
 
     // The clamp: `fixRangePoint` caps a line offset at `getModelText().length - 1`, so a range
@@ -604,7 +661,7 @@ function applyRange(node, from, to, text) {
     if (to >= ruler.text.length && rawLen > hTo) {
       if (setRange(zone, hFrom, rawLen - hFrom) && insertThrough(zone, body)) {
         refreshLines(zone, from, to);
-        return true;
+        return settleWrite(node, zone, ruler.text, nextText);
       }
     }
     reportRange({ why: "no-exact-range", from, to, len: Math.max(0, to - from), hFrom, hTo, rawLen, markers: table ? table.markers : 0 });
@@ -810,6 +867,27 @@ export const larkDriver = {
     const c = chromeOf(el);
     if (!c) return dom.snapInsert(el, offset);
     return Math.max(0, dom.snapInsert(el, offset + c) - c);
+  },
+  /**
+   * The atom an incoming host selection covers EXACTLY, or null.
+   *
+   * Lark will not let an @mention cell be edited character by character: when the caret enters the
+   * cell the host selects the WHOLE cell. Read as a range, that turned every cursor step across a
+   * mention into visual mode (Edward, 2026-12-12). The test is done on the DOM's own span, before
+   * any model/marker arithmetic, because "is this exactly one cell" is a question about the DOM and
+   * its answer is exact there.
+   */
+  atomCovering(el, from, to) {
+    if (!(to > from)) return null;
+    const c = chromeOf(el);
+    let spans = [];
+    try { spans = dom.atomicSpans(el); } catch { return null; }
+    for (const s of spans) {
+      const start = Math.max(0, s.start - c);
+      const end = Math.max(0, s.end - c);
+      if (from === start && to === end) return { start, end };
+    }
+    return null;
   },
 
   // --- edits --------------------------------------------------------------
@@ -1197,10 +1275,29 @@ export function larkModelMap(node) {
           const ln = line && line._node;
           domText = ln ? JSON.stringify(dom.textOfBlock(ln)).slice(0, 40) : null;
         } catch { domText = null; }
+        // THE ATOM SHAPE. A mention is not a character the DOM and the model agree on: live
+        // 2026-12-12 01:46, the model held "This is a test   test\n" against a document reading
+        // "This is a test @Lifu Tang test" - so the model has placeholder CELLS where the view has a
+        // name, and every motion or edit across one is arithmetic between two rulers. The line's own
+        // leaves are the only place that shape is stated rather than inferred; the first two lines
+        // only, because the beacon slices this.
+        let leaves = null;
+        if (i < 2) {
+          try {
+            const st = line && typeof line.getState === "function" ? line.getState() : null;
+            if (Array.isArray(st)) {
+              leaves = st.slice(0, 8).map((lf) => ({
+                n: lf && typeof lf.length === "function" ? lf.length() : null,
+                t: lf && typeof lf.getModelText === "function" ? JSON.stringify(String(lf.getModelText())).slice(0, 20) : null,
+              }));
+            }
+          } catch { leaves = null; }
+        }
         lines.push({
           i,
           text: text === null ? null : JSON.stringify(text).slice(0, 40),
           dom: domText,
+          leaves,
           len: line && typeof line.length === "function" ? line.length() : null,
           marker: line && typeof line.hasLineMarker === "function" ? line.hasLineMarker() : null,
           start: typeof zone.state.pointToOffset === "function" && text !== null

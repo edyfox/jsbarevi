@@ -119,14 +119,29 @@ function gate(cfg) {
     // at all ("F10 does nothing" from the reporter's side, correctly). This reports the zone
     // list, the chosen zone, both texts and the offsets on the first focus, without touching a
     // character, so the diagnosis never depends on an empty composer or on a key press.
-    if (host && CFG.driverEdits === true && !globalThis.__larkVimMapped) {
-      globalThis.__larkVimMapped = true;
-      setTimeout(function () {
-        try {
-          var map = globalThis.jsbareviHostModel ? globalThis.jsbareviHostModel(el) : null;
-          report("lark-model-map", JSON.stringify(map).slice(0, 1700));
-        } catch (e) { report("lark-model-map", "threw: " + String(e && e.message || e)); }
-      }, 400);
+    //
+    // ...AND AGAIN WHEN THE FIELD HOLDS AN ATOM. A mention is the one shape the model and the DOM
+    // cannot be reasoned about from the outside: the model keeps placeholder cells where the view
+    // renders a name (live 2026-12-12 01:46). Rather than ask for a special run, the map reports
+    // itself the next time the user works with one, throttled, so the evidence arrives during
+    // ordinary use. Read-only either way.
+    if (host && CFG.driverEdits === true) {
+      var atom = false;
+      try {
+        atom = !!(el.querySelector && el.querySelector('[data-meta-block-props], .editor-kit-mention, [contenteditable="false"], img'));
+      } catch (e) { atom = false; }
+      var now2 = Date.now();
+      var due = !globalThis.__larkVimMapped || (atom && now2 - (globalThis.__larkVimAtomAt || 0) > 5000);
+      if (due) {
+        globalThis.__larkVimMapped = true;
+        if (atom) globalThis.__larkVimAtomAt = now2;
+        setTimeout(function () {
+          try {
+            var map = globalThis.jsbareviHostModel ? globalThis.jsbareviHostModel(el) : null;
+            report("lark-model-map", JSON.stringify(map).slice(0, 1700));
+          } catch (e) { report("lark-model-map", "threw: " + String(e && e.message || e)); }
+        }, 400);
+      }
     }
     return !!host;
   };

@@ -509,6 +509,26 @@ export class ContenteditableAdapter {
       traceState("visual-adopted-text", { blocks: this.el.children.length, domLen: dom.length, engineLen: this.engine.hostText.length });
       this.engine.setText(fromField(dom), Math.min(sel.focus, dom.length));
     }
+    // AN ATOM CELL IS A CARET, NOT A RANGE (Edward, 2026-12-12). Lark refuses to let an @mention be
+    // edited character by character: when the caret enters the cell the host selects the WHOLE cell.
+    // Read as a range, every cursor step across a mention entered visual mode. A range that is
+    // EXACTLY one atom is the host's caret in a selection's clothes; anything LARGER than that is
+    // the user's own selection and still goes visual.
+    if (this.engine.mode !== Mode.VISUAL && this.engine.mode !== Mode.VISUAL_LINE) {
+      const atom = this.driver.atomCovering?.(this.el, Math.min(sel.anchor, sel.focus), Math.max(sel.anchor, sel.focus));
+      if (atom) {
+        if (dom !== this.engine.hostText) this.engine.setText(fromField(dom), Math.min(atom.start, dom.length));
+        this.engine.setCursorFromHost(Math.min(atom.start, dom.length));
+        this._lastText = dom;
+        // Deliberately NOT written back: the host already has this cell selected, and answering its
+        // own selection with another one is the loop that cost 0.10.8. Marking it expected makes the
+        // echo a no-op instead.
+        this._expectedSel = { anchor: sel.anchor, focus: sel.focus };
+        this._updateCaret();
+        this._emitMode();
+        return;
+      }
+    }
     this.engine.enterVisualFromHost(anchor, head);
     this._lastText = dom;
     this._project();

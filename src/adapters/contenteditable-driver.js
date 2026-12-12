@@ -89,6 +89,23 @@ export const domDriver = {
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
   /** Where text may be inserted: never inside an unbreakable element. */
   snapInsert: (el, offset) => dom.snapInsert(el, offset),
+  /**
+   * The atom an incoming host selection covers EXACTLY, or null.
+   *
+   * A host that will not let an atom (a mention chip, an inline object) be edited character by
+   * character selects the WHOLE cell when the caret enters it. That selection is a CARET, not a
+   * range the user made; treating it as one turned every cursor step across a chip into visual mode
+   * (Edward, 2026-12-12). Anything LARGER than one atom is still a real selection.
+   */
+  atomCovering: (el, from, to) => {
+    if (!(to > from)) return null;
+    try {
+      for (const s of dom.atomicSpans(el)) {
+        if (from === s.start && to === s.end) return { start: s.start, end: s.end };
+      }
+    } catch { /* no atoms is not an error */ }
+    return null;
+  },
 
   // --- edits -------------------------------------------------------------
   /** Delete [from, to), one host-understandable step at a time. */
