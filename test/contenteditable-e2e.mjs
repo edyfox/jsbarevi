@@ -2213,7 +2213,31 @@ async function main() {
         await evaluate(sPage, `window.driver.deleteRange(window.editor, 0, 1)`), true);
       check("...and removes exactly what it asked for",
         await evaluate(sPage, "window.readDriver()"), "aa\nbbb");
+      check("the driver can be asked to put the host back on its document",
+        await evaluate(sPage, `typeof window.driver.reconcile`), "function");
       try { sPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // A LATE REVERT. The host repaints, then puts its own document back, and only the adapter's
+      // 80 ms / 1200 ms verify sees it - live 2026-12-13 01:08:52: one `dd`, and then NOTHING worked
+      // until the field was reloaded, because the model kept an edit the screen no longer had.
+      // `reconcile` is what the adapter calls on that path, and it has to leave the field USABLE.
+      const pPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?clean`);
+      await waitFor(pPage, "!!window.ready", 10000);
+      await evaluate(pPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(pPage, `window.setLines(["aaa","bbb","ccc"]); window.makeStale(); window.reports.length = 0`);
+      check("a model that kept an edit the screen dropped can be healed",
+        await evaluate(pPage, `window.driver.reconcile(window.editor, window.readDriver())`), true);
+      check("...leaving the rulers in agreement again",
+        await evaluate(pPage, "window.map().agree"), true);
+      check("...and the next command works instead of refusing forever",
+        await evaluate(pPage, `window.driver.deleteRange(window.editor, 0, 1)`), true);
+      check("...on the document the user can see",
+        await evaluate(pPage, "window.readDriver()"), "aa\nbbb\nccc");
+      check("...and the beacon says it healed",
+        await evaluate(pPage, `window.reports.some(r => r.startsWith("lark-range|") && r.includes("reconciled") && r.includes('"healed":true'))`), true);
+      try { pPage.close(); } catch { /* ignore */ }
     }
     {
       // AN @MENTION IS ONE CHARACTER IN THE DOCUMENT WE EDIT.

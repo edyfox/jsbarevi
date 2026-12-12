@@ -719,7 +719,7 @@ function applyRange(node, from, to, text) {
     const hTo = table ? hostOffsetOf(table, to) : to;
     const nextText = ruler.text.slice(0, from) + body + ruler.text.slice(to);
     if (setRange(zone, hFrom, hTo - hFrom) && insertThrough(zone, body)) {
-      refreshLines(zone, from, to);
+      refreshLines(zone, lineWindow(ruler.text, from, to), from, to);
       return settleWrite(node, zone, ruler.text, nextText);
     }
 
@@ -730,7 +730,7 @@ function applyRange(node, from, to, text) {
     const rawLen = table ? table.hostLen : String(modelTextOf(zone) || "").length;
     if (to >= ruler.text.length && rawLen > hTo) {
       if (setRange(zone, hFrom, rawLen - hFrom) && insertThrough(zone, body)) {
-        refreshLines(zone, from, to);
+        refreshLines(zone, lineWindow(ruler.text, from, to), from, to);
         return settleWrite(node, zone, ruler.text, nextText);
       }
     }
@@ -1090,6 +1090,23 @@ export const larkDriver = {
     try { zone.host.insertData(String(text)); return true; } catch { return false; }
   },
 
+  /**
+   * The host reverted the edit, possibly LATER than our own check could see it.
+   *
+   * `settleWrite` judges the pair immediately after a write; a host that repaints and then puts its
+   * own document back (live 2026-12-13 01:08:52, a cross-line `dd`) reverts asynchronously and the
+   * adapter is the one that notices, at its 80 ms / 1200 ms verify. When that happens the model has
+   * the edit and the screen does not, which is the split pair that refuses every later command - so
+   * the model is put back on what the user can see HERE, not only in the immediate path.
+   */
+  reconcile(el, text) {
+    if (!modelOn()) return false;
+    const want = String(text === undefined || text === null ? "" : text);
+    const healed = reseedModel(el, want);
+    reportRange({ why: "reconciled", healed, len: want.length });
+    return healed;
+  },
+
   // --- geometry -----------------------------------------------------------
   caretRect: (el, offset) => dom.caretRect(el, bufToDom(el, offset)),
   rangeRects: (el, from, to, opts) => dom.rangeRects(el, bufToDom(el, from), bufToDom(el, to), opts),
@@ -1162,24 +1179,55 @@ function lineAttrsAt(zone, hostOffset) {
  * repaints on its own still works, and a line that needed rebuilding shows up as a disagreement,
  * which the adapter reports instead of papering over.
  */
-function refreshLines(zone, visibleFrom, visibleTo) {
+/**
+ * The two line indexes a [from, to) edit touches, in the document BEFORE the write.
+ *
+ * A line index is a line index in every ruler - the model, the markers and the view all count the
+ * same lines - so this needs nothing from the host and cannot go stale. It only has to be read from
+ * the PRE-edit text, which is the whole point (see `refreshLines`).
+ */
+function lineWindow(preText, from, to) {
+  const text = String(preText || "");
+  const at = (off) => (text.slice(0, Math.max(0, Math.min(off, text.length))).match(/\n/g) || []).length;
+  return [at(from), at(to)];
+}
+
+function refreshLines(zone, preLines, visibleFrom, visibleTo) {
   try {
     const content = zone.host.getContentState();
     if (typeof content._forceRefresh !== "function") return false;
-    const raw = modelTextOf(zone) || "";
-    const table = markerTable(zone, raw);
-    const a = table.markers > 0 ? hostOffsetOf(table, visibleFrom) : visibleFrom;
-    const b = table.markers > 0 ? hostOffsetOf(table, visibleTo) : visibleTo;
-    const lineOf = (offset) => {
-      const point = zone.state.offsetToPoint(offset);
-      return point && typeof point.line === "number" ? point.line : 0;
-    };
-    const first = lineOf(Math.min(a, b));
-    const last = lineOf(Math.max(a, b));
+    // THE WINDOW COMES FROM THE DOCUMENT BEFORE THE WRITE (2026-12-13).
+    //
+    // This used to re-read the model HERE, i.e. AFTER the change, and map the caller's pre-edit
+    // offsets through the post-edit ruler. For a `dd` that is meaningless - the document is shorter,
+    // the line indexes have moved, and with markers the mapping is off by one per line - so the
+    // refresh rebuilt the wrong lines and the view kept the deleted line while the model dropped it.
+    // That is the live 01:08:52 `edit-reverted`: model "aaa\n*ccc\n", view still "aaa\nbbb\nccc".
+    //
+    // The caller already knows the two line indexes it touched, from the SAME table it used to build
+    // the range. Only the CLAMP has to come from the document as it is now.
+    let current = null;
+    try { current = content.getZoneState(zone.zoneId); } catch { current = null; }
+    const stateNow = current || zone.state;
+    let first = preLines ? preLines[0] : 0;
+    let last = preLines ? preLines[1] : 0;
+    if (!preLines) {
+      const raw0 = modelTextOf(zone) || "";
+      const t0 = markerTable(zone, raw0);
+      const lineOf = (offset) => {
+        try {
+          const point = stateNow.offsetToPoint(offset);
+          return point && typeof point.line === "number" ? point.line : 0;
+        } catch { return 0; }
+      };
+      first = lineOf(Math.min(visibleFrom, visibleTo));
+      last = lineOf(Math.max(visibleFrom, visibleTo));
+    }
+    if (first > last) { const t = first; first = last; last = t; }
     // IN RANGE ONLY: `_forceRefresh` does `zone.getLine(r).clone()` with no null check, so an index
     // past the last line throws mid-loop and abandons the rest of the refresh.
     let max = 0;
-    try { max = Math.max(0, zone.state.length() - 1); } catch { max = last + 1; }
+    try { max = Math.max(0, stateNow.length() - 1); } catch { max = last + 1; }
     const want = [];
     for (let i = Math.max(0, first - 1); i <= Math.min(max, last + 1); i++) want.push(i);
     // THE SELF-CHECK, per write. `_forceRefresh` re-keys each line and remounts it, so a successful
@@ -1189,7 +1237,7 @@ function refreshLines(zone, visibleFrom, visibleTo) {
     const keyOf = (state, i) => {
       try { const l = state && state.getLine(i); return l && typeof l.getKey === "function" ? l.getKey() : null; } catch { return null; }
     };
-    const keysBefore = want.map((i) => keyOf(zone.state, i));
+    const keysBefore = want.map((i) => keyOf(stateNow, i));
     content._forceRefresh(zone.zoneId, want);
     // AFTER, from the CONTENT STATE's zone: `_forceRefresh` splices clones in there, so the object we
     // held before is not the one that changed (that is why the first self-check read 0 everywhere).

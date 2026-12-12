@@ -2273,3 +2273,30 @@ contains a mention**, `x` on the cell deletes exactly the cell, and the caret ro
 atom in both directions.
 
 Test count 256 / 0.
+
+**0.17.1: the refresh window came from the document AFTER the write, and a late revert had no healer.**
+
+Two defects behind "the first `dd` deleted the line but the host rejected it, then `dd` never worked
+again" (live 2026-12-13 01:08:52, on 0.17.0):
+
+- **The refresh window was computed POST-edit.** `refreshLines` re-read the model AFTER the change and
+  mapped the caller's PRE-edit offsets through the new ruler. For a `dd` that is meaningless: the
+  document is shorter, the line indexes have moved, and with markers the mapping is off by one per
+  line - so the host was asked to rebuild the wrong lines, the view kept the deleted line, and the
+  model dropped it:
+  `edit-reverted {from:4,to:8}  prev "aaa\nbbb\nccc"  actual "aaa\nbbb\nccc"` while the model held
+  `"aaa\n*ccc\n"`. The window now comes from the PRE-edit text (`lineWindow`) - a line index counts the
+  same in every ruler, so it needs nothing from the host and cannot go stale, with or without markers -
+  and only the CLAMP comes from the document as it is now.
+- **A late revert had nobody to heal it.** `settleWrite` judges the pair immediately after a write. A
+  host that repaints and THEN puts its own document back reverts asynchronously, and the only witness
+  is the adapter's 80 ms / 1200 ms verify. That path adopted the host's text into the buffer and left
+  the MODEL holding the edit - the split pair, which refuses every later command. The adapter now
+  calls `driver.reconcile`, which re-seeds the model from the document the user is looking at
+  (the same `reseedModel` the immediate path uses), so the very next command works.
+
+Pinned by `/larkmodel?clean` + `makeStale()` + `reconcile`: the model that kept an edit the screen
+dropped is healed, the rulers agree, the next delete lands, and the beacon says `reconciled healed:true`.
+Also pinned: the driver exposes `reconcile`.
+
+Test count 262 / 0.

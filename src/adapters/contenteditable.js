@@ -1142,6 +1142,11 @@ export class ContenteditableAdapter {
         // which on a model-owning host is a repaint target, not a document — the Google Keep dead
         // end in miniature. Adopt what the host has, report it, and let the next command start from
         // a document we can address.
+        //
+        // AND PUT THE HOST'S MODEL BACK ON IT. A dropped edit is recoverable; a model that kept the
+        // edit while the screen did not is the split pair that refuses every later command (live
+        // 2026-12-13: one `dd`, then nothing worked until the field was reloaded).
+        this.driver.reconcile?.(this.el, actual);
         this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
         return;
       }
@@ -1199,7 +1204,10 @@ export class ContenteditableAdapter {
       // would only refuse again, and chasing it would fight the person typing.
       if (this.policy.onHostRevert === "drop") {
         // ...except on a host that owns the document: the slow path is the view layer, and this
-        // host repaints from the model. Absorb, report, and never crawl (see _commit).
+        // host repaints from the model. Absorb, report, and never crawl (see _commit). The model is
+        // put back on the host's document here too, because THIS is the path an asynchronous revert
+        // arrives on (a repaint that is later undone), and a split pair cannot be recovered from.
+        this.driver.reconcile?.(this.el, actual);
         this.onStatus?.("the host keeps the document itself; the command was dropped", "error");
         return;
       }
