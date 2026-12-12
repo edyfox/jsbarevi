@@ -2318,6 +2318,22 @@ async function main() {
       // being one non-blank character: a word motion cannot sweep it up with the word before it.
       check("...removing exactly those five characters, not the mention with them",
         await evaluate(aPage, "window.modelText()"), "  test \nsecond\n");
+      // A MENTION MUST NEVER BE REWRITTEN AS TEXT. The healing path re-seeds the host from the buffer,
+      // and the buffer shows an atom as U+FFFC - writing that back turns the mention into a literal
+      // placeholder in the user's draft ("at-mention becomes ￼", live 2026-12-13). The heal refuses on
+      // a document that holds atoms, and says so.
+      const adPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?atom&clean`);
+      await waitFor(adPage, "!!window.ready", 10000);
+      await evaluate(adPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      await evaluate(adPage, `window.setLines(["test   test ", "second"]); window.makeStale(); window.reports.length = 0`);
+      check("the heal refuses to rewrite a document that holds a mention",
+        await evaluate(adPage, `window.driver.reconcile(window.editor, "test \\uFFFC test \\nsecond")`), false);
+      check("...and says why", await evaluate(adPage, `window.reports.some(r => r.includes("atom-document"))`), true);
+      check("...leaving the host's own document free of U+FFFC",
+        await evaluate(adPage, `window.modelText().includes("\\uFFFC")`), false);
+      check("...and the mention element still there",
+        await evaluate(adPage, `!!document.querySelector("[data-meta-block-props]")`), true);
       try { aPage.close(); } catch { /* ignore */ }
       // THE LIVE 01:51 SHAPE: `own: null` - this composer exposes no line list at all, so the collapse
       // has to happen in the ROOT's flat text too. Without it the buffer holds the rendered name, the

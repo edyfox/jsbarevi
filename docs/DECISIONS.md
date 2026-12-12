@@ -2359,3 +2359,24 @@ the start of the line removes exactly five characters and leaves the cell, and `
 deletes the whole mention (which is the host's own whole-cell edit, and correct).
 
 Test count 277 / 0.
+
+**0.17.4: never write the buffer back over a mention.**
+
+Edward, after 0.17.3: "at-mention becomes ￼ this time." My own stamp leaked into the WRITE path.
+
+The heal (`reseedModel`, called by `settleWrite` and by the adapter's late-revert `reconcile`) puts the
+model back on what the user sees by calling the host's own `setText`. The text it was given is
+`driver.read`, which now shows an atom as U+FFFC - and the host's model keeps a CELL for a mention, which
+no string can express. So a heal on a document containing a mention wrote a literal ￼ into the user's
+draft: the mention was destroyed, by us, while "repairing" it.
+
+The rule now: **`reseedModel` refuses when the composer holds atoms**, reports `atom-document`, and never
+touches the host. Losing a heal is recoverable (the edit is dropped and the next read still works off the
+host's own document); writing a placeholder into somebody's message is not.
+
+This is the second time one character has had two meanings in this driver - `ATOM_CHAR` in the buffer is
+a READING, and the model's own cell is the WRITING. Keeping them apart is now stated where the write
+happens, not just where the read does.
+
+Pinned by `/larkmodel?atom&clean`: `driver.reconcile` on a draft with a mention returns false, reports
+`atom-document`, leaves the host's document free of U+FFFC, and leaves the mention element in place.

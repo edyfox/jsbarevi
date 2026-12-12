@@ -695,6 +695,16 @@ function insertThrough(zone, body) {
  */
 function reseedModel(node, visibleText) {
   try {
+    // NEVER WRITE A TEXT RE-SEED OVER A MENTION.
+    //
+    // The buffer shows an atom as ATOM_CHAR (U+FFFC) and the host's model keeps a CELL for it, and no
+    // string can express a cell. Re-seeding therefore turns the mention into a literal U+FFFC in the
+    // user's own draft - measured live 2026-12-13: "at-mention becomes ￼ this time". Losing a heal is
+    // recoverable; writing a placeholder into somebody's message is not.
+    if (atomMapOf(node).length) {
+      reportRange({ why: "atom-document", healed: false });
+      return false;
+    }
     const zone = zoneOf(node);
     if (!zone || !zone.host || typeof zone.host.setText !== "function") return false;
     zone.host.setText(String(visibleText));
@@ -731,7 +741,7 @@ function settleWrite(node, zone, prevText, nextText) {
   }
   if (!modelHas) return true;                               // neither side has it: the adapter judges
   if (!sameText(view, prevText)) return true;               // the view moved somewhere else: ditto
-  const healed = reseedModel(node, view);
+  const healed = reseedModel(node, view);   // refuses on a document that holds atoms, and says so
   reportRange({ why: "write-reverted", len: nextText.length, healed });
   return false;
 }
