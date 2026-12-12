@@ -264,17 +264,46 @@ function zoneLineNodes(zone) {
 }
 
 /**
+ * THE HOST'S EMPTY-STATE HINT IS NOT THE DOCUMENT.
+ *
+ * editor-kit paints a hint into the composer when it is empty and marks it on the container:
+ * `_setPlaceholder` → `togglePlaceHolder` → `container.setAttribute("data-placeholder", text)`, and
+ * the attribute is REMOVED as soon as the editor is not empty (`common/529c108be6.js`). Read
+ * literally the hint becomes a draft the user never typed, the engine's buffer holds a sentence it
+ * cannot edit, and an empty field looks full. Measured live 2026-12-13: model `"\n"` against 17
+ * characters of hint ("24小时内回应，哪怕先发个…").
+ */
+function placeholderOf(node) {
+  try {
+    const v = node && node.getAttribute && node.getAttribute("data-placeholder");
+    return typeof v === "string" && v ? v : null;
+  } catch { return null; }
+}
+
+/** The document text with the host's hint taken back out of it. */
+function withoutPlaceholder(text, holder) {
+  if (text === null || text === undefined || !holder) return text;
+  if (text === holder) return "";
+  if (text.startsWith(holder)) return text.slice(holder.length).replace(/^\n+/, "");
+  return text;
+}
+
+/**
  * The text the zone's OWN lines render — the DOM side of every comparison.
  *
  * Null means "this host does not expose its line list", and every caller then falls back to
  * `getFlatText(el)`, which is exactly the previous behaviour.
  */
-function zoneDomText(zone) {
+function zoneDomText(zone, node) {
   const nodes = zoneLineNodes(zone);
   if (!nodes) return null;
   // AN ATOM IS ONE CHARACTER, like it is in the model. Without this a mention makes the two rulers
-  // disagree about everything after it (see `measureAtoms`).
-  try { return nodes.map((n) => dom.textOfBlock(n, { atomsAs: " " })).join("\n"); } catch { return null; }
+  // disagree about everything after it (see `measureAtoms`). And the host's empty-state hint is not
+  // the document (see `placeholderOf`).
+  try {
+    const text = nodes.map((n) => dom.textOfBlock(n, { atomsAs: " " })).join("\n");
+    return withoutPlaceholder(text, node ? placeholderOf(node) : null);
+  } catch { return null; }
 }
 
 /**
@@ -317,6 +346,9 @@ const chromeOf = (node) => CHROME.get(node) || 0;
  *
  * An atom is ONE buffer character, whatever its rendered width.
  */
+/** How a model host's document sees an atom: one character, the same as its cell. */
+const ATOM_VIEW = { atomsAs: " " };
+
 const ATOMS = new WeakMap();
 const atomMapOf = (node) => ATOMS.get(node) || [];
 
@@ -391,7 +423,9 @@ function zoneOf(node) {
   if (!candidates.length) return null;
 
   let domText = null;
-  try { domText = dom.getFlatText(node); } catch { domText = null; }
+  // The model's view of an atom is ONE character (see `measureAtoms`): compare like with like even
+  // when the host exposes no line list, or a composer holding a mention refuses every edit.
+  try { domText = dom.getFlatText(node, ATOM_VIEW); } catch { domText = null; }
 
   let best = null;
   for (const cand of candidates) {
@@ -406,7 +440,7 @@ function zoneOf(node) {
     // marked composer never looks like it agrees and a stale zone outranks it. And the DOM side is
     // the zone's OWN lines when the host exposes them: the root also renders chrome (a quote
     // preview) that is not part of any draft, which would make every zone look like a disagreement.
-    if (agreesWith(entry, modelTextOf(entry), zoneDomText(entry) ?? domText)) {
+    if (agreesWith(entry, modelTextOf(entry), zoneDomText(entry, node) ?? domText)) {
       ZONES.set(node, cand.id);
       return { ...entry, from: entry.from + "+agree" };
     }
@@ -538,7 +572,9 @@ function readBoth(node) {
   const hostNow = hostEditorOf(node);
   if (hostNow) flushPendingInput(hostNow);
   const live = nodeLive(node);
-  let domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
+  // The root's flat text is only a fallback, and it can carry the host's empty-state hint - which is
+  // not a document (see `placeholderOf`).
+  let domText = live ? trimTrailingEmpties(withoutPlaceholder(dom.getFlatText(node, ATOM_VIEW), placeholderOf(node))) : null;
   if (!modelOn()) {
     CHROME.delete(node);
     ATOMS.delete(node);
@@ -554,16 +590,15 @@ function readBoth(node) {
   // above the draft (a quoted-reply preview) that the model does not have and the document does
   // not contain; comparing against the root makes agreement impossible and fuses the quote into
   // the engine's buffer. `null` here means the host exposes no line list, and the root stands in.
-  const ownDom = zoneDomText(zone);
-  if (ownDom !== null) {
-    const chrome = chromeOffset(node, zone);
-    if (chrome > 0) CHROME.set(node, chrome); else CHROME.delete(node);
-    measureAtoms(node);
-    domText = trimTrailingEmpties(ownDom);
-  } else {
-    CHROME.delete(node);
-    ATOMS.delete(node);
-  }
+  // Chrome and atoms are measured whenever there IS a zone: they are properties of the composer,
+  // not of whether this build exposes a line list. Measured only inside the `ownDom` branch, a host
+  // without `getNode()` lost the atom map too - and then the caret and every click in a draft with a
+  // mention were arithmetic between two rulers again.
+  const ownDom = zoneDomText(zone, node);
+  const chrome = chromeOffset(node, zone);
+  if (chrome > 0) CHROME.set(node, chrome); else CHROME.delete(node);
+  measureAtoms(node);
+  if (ownDom !== null) domText = trimTrailingEmpties(ownDom);
   const raw = modelTextOf(zone);
   if (raw === null) return { text: domText === null ? "" : domText, zone, model: false, table: null };
   if (domText === null) {
@@ -652,7 +687,7 @@ function reseedModel(node, visibleText) {
  * revert policy.
  */
 function settleWrite(node, zone, prevText, nextText) {
-  const view = zoneDomText(zone);
+  const view = zoneDomText(zone, node) ?? dom.getFlatText(node, ATOM_VIEW);
   const model = modelTextOf(zone);
   if (view === null || model === null) return true;          // nothing to compare against
   const table = markerTable(zone, model);
@@ -695,8 +730,8 @@ function applyRange(node, from, to, text) {
   const body = text === undefined || text === null ? "" : String(text);
   const ruler = readBoth(node);
   const zone = ruler.zone;
-  const rootText = dom.getFlatText(node);
-  const ownText = zone ? zoneDomText(zone) : null;
+  const rootText = dom.getFlatText(node, ATOM_VIEW);
+  const ownText = zone ? zoneDomText(zone, node) : null;
   const stale = !!zone && !ruler.model;
   if (stale) {
     reportRange({
@@ -998,8 +1033,8 @@ export const larkDriver = {
       if (!zone || raw === null) { reportBreak({ fixed: "no-model", offset }); return false; }
       // The DOM side is the ZONE's own lines: the root can render chrome (a quoted reply) that
       // belongs to no draft, and comparing against it refuses every gesture in a reply.
-      const ownText = zoneDomText(zone);
-      const against = ownText === null ? dom.getFlatText(el) : ownText;
+      const ownText = zoneDomText(zone, el);
+      const against = ownText === null ? dom.getFlatText(el, ATOM_VIEW) : ownText;
       if (!agreesWith(zone, raw, against)) {
         // The rulers disagree even after a flush: report both, so the next diagnosis has the text.
         reportBreak({ fixed: "no-agreement", offset, model: JSON.stringify(raw).slice(0, 60), dom: JSON.stringify(against).slice(0, 60) });
@@ -1342,7 +1377,7 @@ export function larkModelMap(node) {
   const zoneIds = zoneIdsOf(content);
   const zone = zoneOf(node);
   const ruler = readBoth(node);
-  const domText = (() => { try { return dom.getFlatText(node); } catch { return null; } })();
+  const domText = (() => { try { return dom.getFlatText(node, ATOM_VIEW); } catch { return null; } })();
   // Every zone that could be this field, with its rank and whether its text IS the field's
   // text. This is what the next live run needs: the first two named the wrong zone without
   // ever printing the list.
@@ -1367,7 +1402,7 @@ export function larkModelMap(node) {
   let chrome = 0;
   if (zone) {
     raw = modelTextOf(zone);
-    ownDom = zoneDomText(zone);
+    ownDom = zoneDomText(zone, node);
     lineNodes = zoneLineNodes(zone);
     chrome = chromeOffset(node, zone);
     try {

@@ -477,6 +477,7 @@ const LARK_DRIVER_HOST = `<!doctype html>
 <style>#editor{width:520px;min-height:100px;padding:12px 14px;white-space:pre-wrap;outline:none}</style>
 <div class="lark-chat-composer"><div id="editor" contenteditable="true">alpha beta gamma<br>delta</div></div>
 <script type="module">
+  window.addEventListener("error", (e) => { window.__err = String((e && e.message) || e); });
   const el = document.getElementById("editor");
   const { attach } = await import("/src/entry.js");
   const { larkDriver } = await import("/src/adapters/lark-driver.js");
@@ -649,6 +650,12 @@ const LARK_MODEL_HOST = `<!doctype html>
   // disagreed and EVERY edit in the field was refused, dd included.
   const atomMode = q.has("atom");
   const ATOM_LINE = "test   test ";
+  // THE EMPTY-STATE HINT. editor-kit paints a hint into an empty composer and marks it on the
+  // container with 'data-placeholder', removing the attribute as soon as the editor is not empty
+  // ('_setPlaceholder' / 'togglePlaceHolder', common/529c108be6.js). Read literally it becomes a
+  // draft the user never typed: live 2026-12-13, the model held ONE newline and the field held 17
+  // characters of hint.
+  const placeholderHint = q.has("placeholder") ? "24小时内回应，哪怕先发个“收到”" : null;
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -797,6 +804,12 @@ const LARK_MODEL_HOST = `<!doctype html>
     // different documents. 'force' is the host's own setText, which does repaint.
     if (!force && freezeRepaints > 0) { freezeRepaints--; return; }
     liveRoot.textContent = "";
+    // The host announces its hint on the container, and only while it is empty.
+    const emptyDoc = lines.length === 1 && lines[0] === "";
+    if (placeholderHint) {
+      if (emptyDoc) liveRoot.setAttribute("data-placeholder", placeholderHint);
+      else liveRoot.removeAttribute("data-placeholder");
+    }
     if (quoteText) {
       // The host's own "this is not a line" marker: 'zone.getNode()' filters on it.
       const quote = document.createElement("div");
@@ -818,7 +831,8 @@ const LARK_MODEL_HOST = `<!doctype html>
         chip.textContent = "@Lifu Tang";
         d.appendChild(chip);
         d.appendChild(document.createTextNode(" test "));
-      } else if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
+      } else if (t === "" && placeholderHint && emptyDoc && i === 0) d.textContent = placeholderHint;
+      else if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
       liveRoot.appendChild(d);
     }
     // Lark keeps one or two EMPTY trailing blocks; they are layout, not document.
@@ -2218,6 +2232,30 @@ async function main() {
       try { sPage.close(); } catch { /* ignore */ }
     }
     {
+      // THE EMPTY-STATE HINT IS NOT THE DOCUMENT.
+      //
+      // Live 2026-12-13: after a `dd` emptied the composer, the host painted its hint
+      // ("24小时内回应，哪怕先发个…") inside the field and we read it back as a 17-character draft, so
+      // an empty box looked full and the engine held a sentence it could not edit. The host marks the
+      // hint on the container with `data-placeholder` and removes it the moment the editor is not
+      // empty, so the attribute is the reliable test.
+      const hPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?placeholder&clean`);
+      await waitFor(hPage, "!!window.ready", 10000);
+      await evaluate(hPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(hPage, `window.setLines([""])`);
+      check("the host really is showing its hint in the field",
+        await evaluate(hPage, `document.getElementById("editor").textContent.includes("24小时内回应")`), true);
+      check("...and an empty field reads as EMPTY, not as the hint",
+        await evaluate(hPage, "window.readDriver()"), "");
+      check("...which the rulers agree on", await evaluate(hPage, "window.map().agree"), true);
+      check("...so the first character typed lands at 0",
+        await evaluate(hPage, `window.driver.insertTextAt(window.editor, 0, "hi")`), true);
+      check("...leaving exactly that text", await evaluate(hPage, "window.readDriver()"), "hi");
+      check("...and the host removed its hint", await evaluate(hPage, `document.getElementById("editor").hasAttribute("data-placeholder")`), false);
+      try { hPage.close(); } catch { /* ignore */ }
+    }
+    {
       // A LATE REVERT. The host repaints, then puts its own document back, and only the adapter's
       // 80 ms / 1200 ms verify sees it - live 2026-12-13 01:08:52: one `dd`, and then NOTHING worked
       // until the field was reloaded, because the model kept an edit the screen no longer had.
@@ -2273,6 +2311,22 @@ async function main() {
       check("the caret maps across a mention, in both directions",
         await evaluate(aPage, `(() => { window.driver.place(window.editor, 8); return window.driver.cursor(window.editor); })()`), 8);
       try { aPage.close(); } catch { /* ignore */ }
+      // THE LIVE 01:51 SHAPE: `own: null` - this composer exposes no line list at all, so the collapse
+      // has to happen in the ROOT's flat text too. Without it the buffer holds the rendered name, the
+      // rulers disagree, and every deletion in the draft is refused (x, dw and dd alike).
+      const n2Page = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?atom&nonode&clean`);
+      await waitFor(n2Page, "!!window.ready", 10000);
+      await evaluate(n2Page, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("a host with no line list says so", await evaluate(n2Page, `window.map().own === null`), true);
+      check("...and a mention is still ONE character in the document",
+        await evaluate(n2Page, "window.readDriver()"), "test   test \nsecond");
+      check("...so the rulers still agree", await evaluate(n2Page, "window.map().agree"), true);
+      check("...and x on the atom still deletes that cell",
+        await evaluate(n2Page, `window.driver.deleteRange(window.editor, 5, 6)`), true);
+      check("...leaving the rest of the line", await evaluate(n2Page, "window.readDriver()"), "test  test \nsecond");
+      check("...and dd works in that draft too",
+        await evaluate(n2Page, `(() => { window.setLines(["test   test ", "second"]); return window.driver.deleteRange(window.editor, 0, 13); })()`), true);
     }
     {
       // THE BAN, pinned. A host that answers one newline with two produces a different document;

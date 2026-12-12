@@ -2300,3 +2300,38 @@ dropped is healed, the rulers agree, the next delete lands, and the beacon says 
 Also pinned: the driver exposes `reconcile`.
 
 Test count 262 / 0.
+
+**0.17.2: the atom collapse only worked when the host exposed a line list.**
+
+Edward: "when the input box contains an at-mention, any deletion is broken - dd, dw, even a single x".
+The beacon had it in one press:
+
+```
+lark-range {"why":"stale-model","from":3,"to":4,"len":1,
+            "model":"Thtestis is a test   \n",        <- one cell for the mention
+            "dom":"Thtestis is a test @Lifu Tang ",   <- the rendered name
+            "own":null}                               <- NO LINE LIST
+```
+
+`own: null` is the whole story. 0.17.0 collapsed an atom to one character only in `zoneDomText`, which
+reads `zone.getNode()` - the host's own line list. This composer does not expose one, so the DOM side
+fell back to `getFlatText(el)`, which still carried the whole rendered name: the rulers disagreed by
+nine characters, `readBoth` chose the view, `applyRange` found `!ruler.model` and refused EVERYTHING -
+`x`, `dw`, `dd`, nothing to do with which line or how big the range was.
+
+- **The collapse is now available on the root flat text too** (`getFlatText(el, { atomsAs })`), and
+  every comparison uses the model's view of an atom: `readBoth`, `zoneOf`, `settleWrite`,
+  `insertParagraphAt`, and the map's `dom` field.
+- **`measureAtoms` runs whenever there is a zone, not only when `ownDom !== null`**: chrome and atoms
+  are properties of the COMPOSER, not of whether this build exposes a line list. Measured only inside
+  that branch, a host without `getNode()` also lost the buffer<->root map, so the caret and every click
+  in a draft with a mention were arithmetic between two rulers again.
+
+Pinned by `/larkmodel?atom&nonode&clean` - the live shape: no line list, a mention in the draft, the
+document reads `test   test \nsecond`, the rulers agree, `x` deletes exactly the cell, `dd` lands.
+
+Also, the fixture guard grew a second rule after that same evening: **an escape inside a fixture
+COMMENT is code**, because the template is evaluated before the browser sees it. A `\n` written in a
+comment becomes a real newline, ends the comment, and the rest of the line is parsed as JavaScript -
+a syntax error in a file that parses perfectly as source. That is the same hazard as a backtick, and
+`tools/check-fixture-literals.mjs` now names the line for both.

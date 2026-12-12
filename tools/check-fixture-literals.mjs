@@ -46,6 +46,27 @@ if (!body.endsWith(TAIL)) {
   process.exit(1);
 }
 
+// AN ESCAPE IN A COMMENT IS CODE TOO. The template is EVALUATED before the browser sees it, so a
+// single `\n` written inside a `//` comment becomes a real newline, the comment ends there, and the
+// rest of the line is parsed as JavaScript. That cost a full suite cycle on 2026-12-13:
+//   // ... model "\n" against 17 characters ...
+//   -> // ... model "
+//       against 17 characters ...        <- a syntax error, in a file that parses fine as source
+// The text you read in the editor is not the text the host receives; that is the whole hazard.
+const escapeInComment = [];
+body.split("\n").forEach((line, i) => {
+  const t = line.trim();
+  if (!t.startsWith("//")) return;
+  const m = t.match(/\\[a-zA-Z'"\\`]/);
+  if (m) escapeInComment.push(`${i + 1}: ${t.slice(0, 100)}`);
+});
+if (escapeInComment.length) {
+  console.error("check-fixture-literals: an escape sequence inside a fixture comment is CODE once the");
+  console.error("template is evaluated - it ends the comment and the rest of the line becomes JS.");
+  for (const l of escapeInComment) console.error(`  line ${l}`);
+  process.exit(1);
+}
+
 // `${` inside the fixture would be interpolated by the OUTER script, which is the other half of the
 // same hazard: it compiles, and the host quietly receives the value of a variable that does not
 // exist in scope.

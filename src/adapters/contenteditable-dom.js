@@ -111,9 +111,15 @@ function childIdx(node) {
   return i;
 }
 
-/** The flat text the engine edits. */
-export function getFlatText(el) {
-  return getBlocks(el).map(textOfBlock).join("\n");
+/**
+ * The flat text the engine edits.
+ *
+ * `atomsAs` is passed straight through to `textOfBlock`: a MODEL host keeps one cell for an
+ * @mention while the view renders the whole name, so the caller that is comparing against a model
+ * asks for the model's view of it (`atomsAs: " "`). A caller that needs what the user sees does not.
+ */
+export function getFlatText(el, { atomsAs = null } = {}) {
+  return getBlocks(el).map((b) => textOfBlock(b, { atomsAs })).join("\n");
 }
 
 /**
