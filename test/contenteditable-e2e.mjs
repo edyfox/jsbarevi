@@ -643,6 +643,12 @@ const LARK_MODEL_HOST = `<!doctype html>
   // that the write is dropped AND that the field is left usable.
   const splitWrite = q.has("splitwrite");
   let freezeRepaints = 0;
+  // AN @MENTION IN THE DRAFT. The host renders a name and keeps ONE cell for it: live 2026-12-12
+  // 00:33, the view read 'test @Lifu Tang test ' while the model read 'test   test ' - one cell for
+  // ten characters. Every offset after a mention is shifted by one per atom, which is why the rulers
+  // disagreed and EVERY edit in the field was refused, dd included.
+  const atomMode = q.has("atom");
+  const ATOM_LINE = "test   test ";
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -672,7 +678,7 @@ const LARK_MODEL_HOST = `<!doctype html>
   window.driverLog = [];
 
   // ---- the host's document: lines, each carrying its own terminator ----------
-  let lines = ["alpha beta gamma", "delta"];
+  let lines = atomMode ? [ATOM_LINE, "second"] : ["alpha beta gamma", "delta"];
   const term = (i) => i < lines.length - 1 || eolLast;
   const lineLen = (i) => lines[i].length + (term(i) ? 1 : 0) + (isMarker(i) ? 1 : 0);
   const modelText = () => lines.map((t, i) => (isMarker(i) ? "*" : "") + t + (term(i) ? "\\n" : "")).join("");
@@ -799,10 +805,20 @@ const LARK_MODEL_HOST = `<!doctype html>
       quote.textContent = quoteText;
       liveRoot.appendChild(quote);
     }
-    for (const t of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i];
       const d = document.createElement("div");
       d.className = "ace-line";
-      if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
+      if (atomMode && i === 0 && lines[0] === ATOM_LINE) {
+        d.appendChild(document.createTextNode("test "));
+        const chip = document.createElement("span");
+        chip.className = "editor-kit-mention";
+        chip.setAttribute("data-meta-block-props", "mentionBlock");
+        chip.setAttribute("contenteditable", "false");
+        chip.textContent = "@Lifu Tang";
+        d.appendChild(chip);
+        d.appendChild(document.createTextNode(" test "));
+      } else if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
       liveRoot.appendChild(d);
     }
     // Lark keeps one or two EMPTY trailing blocks; they are layout, not document.
@@ -2198,6 +2214,41 @@ async function main() {
       check("...and removes exactly what it asked for",
         await evaluate(sPage, "window.readDriver()"), "aa\nbbb");
       try { sPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // AN @MENTION IS ONE CHARACTER IN THE DOCUMENT WE EDIT.
+      //
+      // Live 2026-12-12 00:33: the view read `test @Lifu Tang test ` and the model `test   test ` -
+      // one cell for a ten-character name. Every offset after a mention was therefore wrong, the two
+      // rulers disagreed, and EVERY edit in the field refused, `dd` on an unrelated line included
+      // ("dd doesn't work anywhere"). The rule: an atom is one buffer character, on both sides.
+      const aPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?atom&clean`);
+      await waitFor(aPage, "!!window.ready", 10000);
+      await evaluate(aPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("a mention is ONE character in the document we edit",
+        await evaluate(aPage, "window.readDriver()"), "test   test \nsecond");
+      check("...so the rulers agree and edits are not refused",
+        await evaluate(aPage, "window.map().agree"), true);
+      check("...and the atom is measured, not guessed",
+        await evaluate(aPage, `window.map().own.includes("@Lifu Tang")`), false);
+      // THE COMMAND THAT WAS BROKEN EVERYWHERE: a line delete in a draft that contains a mention.
+      await evaluate(aPage, `window.reports.length = 0`);
+      check("dd deletes a line in a draft that contains a mention",
+        await evaluate(aPage, `window.driver.deleteRange(window.editor, 0, 13)`), true);
+      check("...leaving the rest of the document", await evaluate(aPage, "window.readDriver()"), "second");
+      check("...through the host's own changeset, not a refusal",
+        await evaluate(aPage, `window.reports.some(r => r.startsWith("lark-range|") && r.includes("model-refused"))`), false);
+      // ONE CHARACTER OF ATOM: x on the cell deletes the cell (the host's own behaviour), and the
+      // offsets after it stay aligned because the buffer never counted the name.
+      await evaluate(aPage, `window.setLines(["test   test ", "second"]); window.reports.length = 0`);
+      check("x on the atom deletes exactly that cell",
+        await evaluate(aPage, `window.driver.deleteRange(window.editor, 5, 6)`), true);
+      check("...and the rest of the line survives", await evaluate(aPage, "window.readDriver()"), "test  test \nsecond");
+      // The browser's flat space still counts the rendered name, so the caret has to be translated.
+      check("the caret maps across a mention, in both directions",
+        await evaluate(aPage, `(() => { window.driver.place(window.editor, 8); return window.driver.cursor(window.editor); })()`), 8);
+      try { aPage.close(); } catch { /* ignore */ }
     }
     {
       // THE BAN, pinned. A host that answers one newline with two produces a different document;

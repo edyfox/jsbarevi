@@ -2222,3 +2222,54 @@ parsed as code - four times in one day, each arriving as `SyntaxError: Unexpecte
 after a build stamp. The guard names the truncation line in one second.
 
 Test count 247 / 0.
+
+**0.17.0: an atom is ONE character — and that is why `dd` failed everywhere (live, 2026-12-13 00:33).**
+
+Edward: "dd doesn't work anywhere, not only the last line." The beacons answered with the bytes:
+
+```
+view : test @Lifu Tang test        (od: t e s t _ @ L i f u ... )
+model: test   test                 (od: t e s t SP SP SP t e s t)
+```
+
+**A mention is ONE model cell** - ten rendered characters are one cell. So the model and the view do not
+differ by a prefix (that was the quote); they differ INSIDE the document, once per atom, and every
+offset after a mention was wrong. The rulers then disagreed about the whole document, `readBoth` chose
+the view, `applyRange` found `!ruler.model` and refused:
+
+```
+00:33:19  edit-refused  from 0 to 15   (a `dd` on LINE 1, with the mention on line 2)
+          lark-range    why model-refused
+```
+
+Every edit in that field was refused, whatever line it was on. The earlier "dd poisons the composer"
+and this "dd doesn't work anywhere" are the same document-wide disagreement seen from two sides; the
+0.16.0 pair check turned the poison into a refusal, which was correct and not enough.
+
+The fix is a mapping, not a rule:
+
+- **the DOM side of every comparison collapses an atom to ONE character** (`textOfBlock(..., {atomsAs})`,
+  `zoneDomText`), because that is what the model has;
+- **`measureAtoms` builds the piecewise buffer <-> root map**, in both directions, refreshed by every
+  read next to the chrome: an atom is `[start, start+1)` in the buffer whatever its rendered width, and
+  a position inside an atom belongs to the atom's start;
+- every DOM-facing call goes through it: `cursor`, `place` (the caret hint), `offsetAt` (a click),
+  `project`, `caretRect`, `rangeRects`, and `atomCovering` (Edward's visual-mode rule, now in the same
+  space).
+
+Two consequences worth stating:
+
+- `snapRange` / `snapInsert` become IDENTITY on this driver: with an atom at one buffer character, no
+  range boundary can fall inside one, so there is nothing to snap. They stay total because the engine
+  calls them.
+- the buffer shows one space where the user sees a name, so `w`/`e` treat a mention as a single
+  word-ish character. That is the honest model: the mention is one thing, and an edit on its one
+  character is the host's own whole-cell edit.
+
+Pinned by `/larkmodel?atom&clean`, which is the live shape: `test @Lifu Tang test ` rendered against
+`test   test ` in the model. The suite asserts the document reads `test   test \nsecond` (19
+characters, one of them the whole mention), the rulers agree, **`dd` lands on a line in a draft that
+contains a mention**, `x` on the cell deletes exactly the cell, and the caret round-trips across the
+atom in both directions.
+
+Test count 256 / 0.

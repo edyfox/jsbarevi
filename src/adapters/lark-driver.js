@@ -272,7 +272,9 @@ function zoneLineNodes(zone) {
 function zoneDomText(zone) {
   const nodes = zoneLineNodes(zone);
   if (!nodes) return null;
-  try { return nodes.map((n) => dom.textOfBlock(n)).join("\n"); } catch { return null; }
+  // AN ATOM IS ONE CHARACTER, like it is in the model. Without this a mention makes the two rulers
+  // disagree about everything after it (see `measureAtoms`).
+  try { return nodes.map((n) => dom.textOfBlock(n, { atomsAs: " " })).join("\n"); } catch { return null; }
 }
 
 /**
@@ -299,6 +301,70 @@ function chromeOffset(node, zone) {
  */
 const CHROME = new WeakMap();
 const chromeOf = (node) => CHROME.get(node) || 0;
+
+/**
+ * THE ATOMS, and the map between the two flat spaces they create.
+ *
+ * An @mention is ONE cell in the model and the rendered name in the view: live 2026-12-12 00:33, a
+ * line reading `test @Lifu Tang test ` carried `test   test ` in the model - one cell for ten
+ * characters. That is not a prefix shift like the quote; it is a shift INSIDE the document, and it
+ * made every offset after a mention wrong, which made the rulers disagree, which refused every edit
+ * in the field (`dd` on a line that had nothing to do with the mention included).
+ *
+ * So one map, measured per read from the host's own DOM, in both directions:
+ *
+ *   buffer (the model's view)  <->  root flat (what the browser addresses)
+ *
+ * An atom is ONE buffer character, whatever its rendered width.
+ */
+const ATOMS = new WeakMap();
+const atomMapOf = (node) => ATOMS.get(node) || [];
+
+/** Measure the atoms of this composer. Refreshed by every read, like the chrome. */
+function measureAtoms(node) {
+  let any = null;
+  try { any = node.querySelector && node.querySelector(dom.ATOM_SELECTOR); } catch { any = null; }
+  if (!any) { ATOMS.delete(node); return; }
+  const c = chromeOf(node);
+  const spans = [];
+  try {
+    for (const s of dom.atomicSpans(node)) {
+      if (s.end > s.start) spans.push({ from: s.start, to: s.end });
+    }
+  } catch { ATOMS.delete(node); return; }
+  spans.sort((a, b) => a.from - b.from);
+  let delta = 0;
+  const out = [];
+  for (const s of spans) {
+    const start = Math.max(0, s.from - c - delta);
+    out.push({ start, end: start + 1, from: s.from, to: s.to });
+    delta += (s.to - s.from) - 1;
+  }
+  if (out.length) ATOMS.set(node, out); else ATOMS.delete(node);
+}
+
+/** Root flat offset -> buffer offset. A position inside an atom belongs to the atom's start. */
+function domToBuf(node, off) {
+  const atoms = atomMapOf(node);
+  let out = off - chromeOf(node);
+  for (const a of atoms) {
+    if (off <= a.from) break;
+    if (off >= a.to) out -= (a.to - a.from) - 1;
+    else { out = a.start; break; }
+  }
+  return Math.max(0, out);
+}
+
+/** Buffer offset -> root flat offset. An offset on the atom addresses its first rendered char. */
+function bufToDom(node, off) {
+  let out = off + chromeOf(node);
+  for (const a of atomMapOf(node)) {
+    if (off <= a.start) break;
+    if (off >= a.end) out += (a.to - a.from) - 1;
+    else return a.from;
+  }
+  return out;
+}
 
 /** Does this zone's text describe the field, allowing for line markers? */
 function agreesWith(zone, raw, domText) {
@@ -475,11 +541,13 @@ function readBoth(node) {
   let domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
   if (!modelOn()) {
     CHROME.delete(node);
+    ATOMS.delete(node);
     return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
   }
   const zone = zoneOf(node);
   if (!zone) {
     CHROME.delete(node);
+    ATOMS.delete(node);
     return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
   }
   // THE DOM SIDE IS THE ZONE'S OWN LINES, not the root's flat text. A composer can render chrome
@@ -490,9 +558,11 @@ function readBoth(node) {
   if (ownDom !== null) {
     const chrome = chromeOffset(node, zone);
     if (chrome > 0) CHROME.set(node, chrome); else CHROME.delete(node);
+    measureAtoms(node);
     domText = trimTrailingEmpties(ownDom);
   } else {
     CHROME.delete(node);
+    ATOMS.delete(node);
   }
   const raw = modelTextOf(zone);
   if (raw === null) return { text: domText === null ? "" : domText, zone, model: false, table: null };
@@ -786,12 +856,12 @@ export const larkDriver = {
   // --- read (the host's own document; the DOM only when the two disagree) ---
   read: (el) => readText(el),
   blocks: (el) => dom.getBlocks(el),
-  offsetAt: (el, node, offset) => Math.max(0, dom.flatOffsetAt(el, node, offset) - chromeOf(el)),
+  offsetAt: (el, node, offset) => domToBuf(el, dom.flatOffsetAt(el, node, offset)),
   // The caret lives in the same document as `read`, or the engine and the driver disagree
   // about where the end is (that was the second half of the phantom-line bug). The browser's
   // offset is root-based: with chrome above the draft, the buffer's position is that offset
   // minus the chrome, never the offset itself.
-  cursor: (el) => Math.min(Math.max(0, dom.flatOffsetFromSelection(el) - chromeOf(el)), readText(el).length),
+  cursor: (el) => { const len = readText(el).length; return Math.min(domToBuf(el, dom.flatOffsetFromSelection(el)), len); },
 
   // --- caret and projection (the host tracks this selection) ---------------
   // One plain DOM write, deliberately. 0.10.8-0.10.10 replaced this with "place, read the
@@ -804,7 +874,7 @@ export const larkDriver = {
     // Never write a caret into a node the host may have discarded: that is the duplicated edit box
     // Lark does not acknowledge. A dead node is not a target; the model is (see `placeExact`).
     if (!nodeLive(el)) return true;
-    dom.setCursorAt(el, offset + chromeOf(el));
+    dom.setCursorAt(el, bufToDom(el, offset));
     return true;
   },
   /**
@@ -852,22 +922,16 @@ export const larkDriver = {
     reportBreak({ fixed: got && got.start === want && got.len === 0 ? "caret-ok" : "caret-off", want, got, offset, markers: table ? table.markers : 0 });
     return true;
   },
-  project: (el, from, to) => { const c = chromeOf(el); dom.projectRange(el, from + c, to + c); return true; },
+  project: (el, from, to) => { dom.projectRange(el, bufToDom(el, from), bufToDom(el, to)); return true; },
 
   // --- ranges -------------------------------------------------------------
   // Snapping is about ATOMIC nodes, and those are found by walking the root, so the offsets go
   // out to the root's space and come back to the buffer's. Zero shift on an ordinary composer.
-  snapRange: (el, from, to) => {
-    const c = chromeOf(el);
-    if (!c) return dom.snapRange(el, from, to);
-    const r = dom.snapRange(el, from + c, to + c);
-    return { from: Math.max(0, r.from - c), to: Math.max(0, r.to - c) };
-  },
-  snapInsert: (el, offset) => {
-    const c = chromeOf(el);
-    if (!c) return dom.snapInsert(el, offset);
-    return Math.max(0, dom.snapInsert(el, offset + c) - c);
-  },
+  // AN ATOM IS ONE BUFFER CHARACTER, so no boundary can fall inside one and there is nothing to
+  // snap: the buffer's offsets ARE the model's. Kept as identity for the same reason the DOM
+  // version exists on a plain host - it is the shape the engine calls, and it must stay total.
+  snapRange: (el, from, to) => ({ from, to }),
+  snapInsert: (el, offset) => offset,
   /**
    * The atom an incoming host selection covers EXACTLY, or null.
    *
@@ -879,13 +943,8 @@ export const larkDriver = {
    */
   atomCovering(el, from, to) {
     if (!(to > from)) return null;
-    const c = chromeOf(el);
-    let spans = [];
-    try { spans = dom.atomicSpans(el); } catch { return null; }
-    for (const s of spans) {
-      const start = Math.max(0, s.start - c);
-      const end = Math.max(0, s.end - c);
-      if (from === start && to === end) return { start, end };
+    for (const a of atomMapOf(el)) {
+      if (from === a.start && to === a.end) return { start: a.start, end: a.end };
     }
     return null;
   },
@@ -1032,8 +1091,8 @@ export const larkDriver = {
   },
 
   // --- geometry -----------------------------------------------------------
-  caretRect: (el, offset) => dom.caretRect(el, offset + chromeOf(el)),
-  rangeRects: (el, from, to, opts) => { const c = chromeOf(el); return dom.rangeRects(el, from + c, to + c, opts); },
+  caretRect: (el, offset) => dom.caretRect(el, bufToDom(el, offset)),
+  rangeRects: (el, from, to, opts) => dom.rangeRects(el, bufToDom(el, from), bufToDom(el, to), opts),
 };
 
 /**

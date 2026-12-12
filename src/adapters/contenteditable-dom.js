@@ -44,15 +44,28 @@ function isPlaceholderBR(br) {
   return true;
 }
 
+/** The selector that means "this node is one indivisible thing", shared with `atomicSpans`. */
+export const ATOM_SELECTOR = '[contenteditable="false"], [data-mention], [data-meta-block-props], img';
+
+const isAtomNode = (el) => {
+  try { return !!(el && el.nodeType === 1 && el.matches && el.matches(ATOM_SELECTOR)); } catch { return false; }
+};
+
 /**
  * Text of one block, with placeholder BRs contributing nothing.
+ *
+ * `atomsAs` makes an indivisible node (a mention chip, an inline object) contribute exactly ONE
+ * character instead of the text it renders. That is how a MODEL host sees it: measured live
+ * 2026-12-12 00:33, a line reading `test @Lifu Tang test ` in the view carried
+ * `test   test ` in the model - one cell for the whole name. Comparing the two without that
+ * collapse makes every offset after a mention wrong and refuses every edit in the field.
  *
  * Exported as `textOfBlock` for the Lark driver: a host that exposes its own line list
  * (`zone.getNode()`) hands back LINE NODES, and the driver has to read their text without
  * going through `getFlatText`, which walks the whole composer root and picks up chrome that
  * is not part of the draft.
  */
-export function textOfBlock(block) {
+export function textOfBlock(block, { atomsAs = null } = {}) {
   if (block.nodeType === 3) return block.textContent.replace(ZERO_WIDTH, "");
   // A block with NO text of its own is an EMPTY LINE, however many <br>s it carries: those
   // are placeholders a host pads an empty block with, not line breaks. Google Keep leaves
@@ -67,7 +80,11 @@ export function textOfBlock(block) {
     for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === 3) parts.push(child.textContent.replace(ZERO_WIDTH, ""));
       else if (child.nodeName === "BR") { if (!isPlaceholderBR(child)) parts.push("\n"); }
-      else if (child.nodeType === 1) walk(child);
+      else if (child.nodeType === 1) {
+        // ONE CHARACTER FOR ONE INDIVISIBLE NODE, when the caller asked for the model's view of it.
+        if (atomsAs !== null && isAtomNode(child)) parts.push(atomsAs);
+        else walk(child);
+      }
     }
   };
   walk(block);
@@ -552,7 +569,7 @@ export function atomicSpans(el) {
   // `[data-meta-block-props]` is how editor-kit marks an @mention cell in the DOM (read from
   // `main-window.asar` 2026-12-12: `s.setAttribute("data-meta-block-props", "mentionBlock")`), and
   // the host refuses to let that cell be edited character by character.
-  for (const node of el.querySelectorAll('[contenteditable="false"], [data-mention], [data-meta-block-props], img')) {
+  for (const node of el.querySelectorAll(ATOM_SELECTOR)) {
     const start = flatOffsetAt(el, node.parentNode, childIdx(node));
     spans.push({ start, end: start + countChars(node), node });
   }
