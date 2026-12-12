@@ -2380,3 +2380,32 @@ happens, not just where the read does.
 
 Pinned by `/larkmodel?atom&clean`: `driver.reconcile` on a draft with a mention returns false, reports
 `atom-document`, leaves the host's document free of U+FFFC, and leaves the mention element in place.
+
+**0.17.5: the root can hold the document TWICE — o/O was refusing on a replaced render.**
+
+At-mention and `dw` were confirmed working, and `o`/`O` was the last blocker. The beacon showed why:
+
+```
+model : "is a test\n*aaa   test\n*cc\n*"
+dom   : "is a test\naaa ￼ test\ncc\n\nis a test\naaa ￼ test\ncc\n￼"     own: null
+lark-break {"fixed":"no-agreement", ...}
+```
+
+The document is in the DOM TWICE. A host that replaces its rendered tree leaves the old one in place, so
+with no line list (`own: null`) the DOM side came from the ROOT, which returned both copies; the rulers
+could never agree and every `o`/`O` refused.
+
+- **`looksDoubled(own, dom)`: if the DOM holds our document and then our document again, the model is
+  still the document** - a user cannot produce that shape, because then the model would hold it twice
+  too. `agreesWith` and `readBoth` accept it (`dom-doubled` in the beacon) and edit the model.
+- **`zoneDomText` falls back to the host's per-line nodes** (`line._node`) before it gives up and reads
+  the root: each line points at the node rendering it, which is exact and immune to a leftover render.
+
+I tried trusting the model whenever the zone was container-resolved and REVERTED it: a stale zone can
+render into the same element (that is the 0.12.1 bug), and the fixture's three-zone document caught it
+immediately. The detector has to be about the SHAPE of the disagreement, not about who is asking.
+
+Pinned by `/larkmodel?doubled&clean`: the root renders the document twice, the document we edit is the
+model's once, the rulers agree, and `o` lands with `dom-doubled` in the beacon.
+
+Test count 287 / 0.

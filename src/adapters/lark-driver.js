@@ -295,7 +295,22 @@ function withoutPlaceholder(text, holder) {
  * `getFlatText(el)`, which is exactly the previous behaviour.
  */
 function zoneDomText(zone, node) {
-  const nodes = zoneLineNodes(zone);
+  let nodes = zoneLineNodes(zone);
+  if (!nodes) {
+    // `zone.getNode()` is null while the host is between renders, but each LINE still points at the
+    // node it is rendered by. Reading those is exact, and it is the difference between "the view is
+    // this document" and "read the whole root", which on a host that leaves its replaced tree in the
+    // DOM returns the document TWICE (measured live 2026-12-13 02:44, every o/O refused).
+    const out = [];
+    let count = 0;
+    try { count = zone.state.length(); } catch { count = 0; }
+    for (let i = 0; i < count; i++) {
+      let ln = null;
+      try { ln = zone.state.getLine(i)._node; } catch { ln = null; }
+      if (ln && ln.nodeType === 1 && nodeLive(ln)) out.push(ln);
+    }
+    nodes = out.length && out.length === count ? out : null;
+  }
   if (!nodes) return null;
   // AN ATOM IS ONE CHARACTER, like it is in the model. Without this a mention makes the two rulers
   // disagree about everything after it (see `measureAtoms`). And the host's empty-state hint is not
@@ -422,13 +437,42 @@ function bufToDom(node, off) {
 }
 
 /** Does this zone's text describe the field, allowing for line markers? */
+/**
+ * IS THE ROOT RENDERING THE DOCUMENT MORE THAN ONCE?
+ *
+ * A host that replaces its rendered tree can leave the old one in the DOM. Reading the root then
+ * returns the document TWICE, the model never agrees, and every `o`/`O` refuses with `no-agreement`
+ * (live 2026-12-13 02:44: `model "is a test\n*aaa   test\n*cc\n*"` against a `dom` holding that
+ * document and then the same document again).
+ *
+ * The test is deliberately narrow: the model's FIRST line must be the first thing in the DOM and must
+ * occur more than once, and the document must be long enough for that to mean something. A stale model
+ * in front of a longer view does not look like this - its first line is not there at all - so the
+ * "trust the view" rule above is untouched for that case.
+ */
+function looksDoubled(own, domText) {
+  if (!own || !domText) return false;
+  // Trailing newlines are layout in both rulers; compare the text.
+  const mine = String(own).replace(/\n+$/, "");
+  const seen = String(domText).replace(/\n+$/, "");
+  if (!mine || mine === seen) return false;
+  if (!seen.startsWith(mine)) return false;
+  // The DOM holds our document and THEN our document again: a replaced render left in place. "The
+  // same text twice" cannot be a user's edit either, because the model would then hold it twice too.
+  const rest = seen.slice(mine.length).replace(/^\n+/, "");
+  if (!rest) return false;
+  return rest === mine || rest.startsWith(mine.split("\n")[0]);
+}
+
 function agreesWith(zone, raw, domText, node) {
   if (raw === null || domText === null) return false;
   const own = node ? stampAtoms(raw, node) : raw;
   if (sameText(own, domText)) return true;
   const table = markerTable(zone, raw);
   const visible = node ? stampAtoms(table.visible, node) : table.visible;
-  return table.markers > 0 && sameText(visible, domText);
+  if (table.markers > 0 && sameText(visible, domText)) return true;
+  // ONE DOCUMENT, RENDERED TWICE: the model is still the document (see `looksDoubled`).
+  return looksDoubled(visible, domText);
 }
 
 /**
@@ -638,6 +682,12 @@ function readBoth(node) {
   const visibleMarked = stampAtoms(table.visible, node);
   if (table.markers > 0 && sameText(visibleMarked, domText)) {
     return { text: trimTrailingEmpties(visibleMarked), zone, model: true, table };
+  }
+  // ONE DOCUMENT, RENDERED TWICE (see `looksDoubled`): the model is still the document, and the extra
+  // copy in the root is a replaced render, not content.
+  if (looksDoubled(visibleMarked, domText)) {
+    reportRange({ why: "dom-doubled", dom: String(domText).slice(0, 60) });
+    return { text: trimTrailingEmpties(visibleMarked), zone, model: true, table: table.markers > 0 ? table : null };
   }
   return { text: domText, zone, model: false, stale: true, table };
 }

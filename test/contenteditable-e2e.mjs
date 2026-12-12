@@ -656,6 +656,9 @@ const LARK_MODEL_HOST = `<!doctype html>
   // draft the user never typed: live 2026-12-13, the model held ONE newline and the field held 17
   // characters of hint.
   const placeholderHint = q.has("placeholder") ? "24小时内回应，哪怕先发个“收到”" : null;
+  // A HOST THAT LEAVES ITS REPLACED RENDER IN THE DOM. The root then holds the whole document twice,
+  // reading it returns two copies, and every o/O refused with no-agreement (live 2026-12-13 02:44).
+  const doubled = q.has("doubled");
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -834,6 +837,16 @@ const LARK_MODEL_HOST = `<!doctype html>
       } else if (t === "" && placeholderHint && emptyDoc && i === 0) d.textContent = placeholderHint;
       else if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
       liveRoot.appendChild(d);
+    }
+    // ...and the stale render the host forgot to remove, above the live one.
+    if (doubled) {
+      for (let i = 0; i < lines.length; i++) {
+        const t = lines[i];
+        const d = document.createElement("div");
+        d.className = "ace-line";
+        if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
+        liveRoot.appendChild(d);
+      }
     }
     // Lark keeps one or two EMPTY trailing blocks; they are layout, not document.
     for (let i = 0; i < 2; i++) {
@@ -2334,6 +2347,24 @@ async function main() {
         await evaluate(adPage, `window.modelText().includes("\\uFFFC")`), false);
       check("...and the mention element still there",
         await evaluate(adPage, `!!document.querySelector("[data-meta-block-props]")`), true);
+      // THE DOUBLED VIEW: the host left its replaced render in the root, so reading it returns the
+      // whole document TWICE and every o/O refused with no-agreement (live 2026-12-13 02:44).
+      const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?doubled&clean`);
+      await waitFor(dPage, "!!window.ready", 10000);
+      await evaluate(dPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("the root really is rendering the document twice",
+        await evaluate(dPage, `(document.getElementById("editor").textContent.match(/alpha beta gamma/g) || []).length`), 2);
+      check("...and the document we edit is the model's, once",
+        await evaluate(dPage, "window.readDriver()"), "alpha beta gamma\ndelta");
+      check("...which the rulers agree on", await evaluate(dPage, "window.map().agree"), true);
+      await evaluate(dPage, `window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("o/O lands on a host that renders the document twice",
+        await evaluate(dPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...producing the text plus one newline, once",
+        await evaluate(dPage, "window.readDriver()"), "aaa\nbbb");
+      check("...and the beacon says it was the doubled view",
+        await evaluate(dPage, `window.reports.some(r => r.includes("dom-doubled"))`), true);
       try { aPage.close(); } catch { /* ignore */ }
       // THE LIVE 01:51 SHAPE: `own: null` - this composer exposes no line list at all, so the collapse
       // has to happen in the ROOT's flat text too. Without it the buffer holds the rendered name, the
