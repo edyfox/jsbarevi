@@ -186,9 +186,20 @@ async function goto(page, port, name) {
   if (!ok) throw new Error("fixture page never finished loading");
 }
 
+/**
+ * Focus a field and report whether the harness attached.
+ *
+ * The callers use BOTH directions: `true` for a page the harness manages, `false` for a site the
+ * deny list excludes. So a timeout here is an ANSWER, not an error - `waitFor` started throwing on
+ * timeout in 0.14.1 (b0b6c75, right change: a timeout is not a value), and the four negative call
+ * sites in this file have been unpassable ever since. The boolean is the verdict; let it come back
+ * and let the assertion do the judging.
+ */
 async function focusAndAttach(page, id) {
   await evaluate(page, `document.getElementById('${id}').focus()`);
-  await waitFor(page, `document.getElementById('${id}').hasAttribute('data-jsbarevi-active')`, 3000);
+  try {
+    await waitFor(page, `document.getElementById('${id}').hasAttribute('data-jsbarevi-active')`, 3000);
+  } catch { /* expected on a site that is deliberately off */ }
   return evaluate(page, `document.getElementById('${id}').hasAttribute('data-jsbarevi-active')`);
 }
 

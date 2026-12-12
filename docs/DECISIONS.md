@@ -2122,3 +2122,12 @@ Also in this version: the fixture can now carry a marker onto the line a break c
 break verdict checks it.
 
 Test count 232 / 0.
+
+**And the full gate had been red since 0.14.1, hidden by running one suite.** `waitFor` was changed
+to THROW on timeout (0.14.1, `b0b6c75`) - the right change, since a timeout is not a value. But
+`extension-e2e`'s `focusAndAttach` returns a boolean that four call sites assert is `false`, for
+sites the deny list excludes; a throw there fails the test before the assertion can judge it. Nobody
+noticed because every session since ran `test:ce` (the suite being changed) and never `test:all`.
+`focusAndAttach` now catches the timeout and lets the boolean carry the verdict. A hardening that
+changes an interface has to be swept for the callers that relied on the old contract - including the
+ones that relied on it being WORSE.
