@@ -623,8 +623,14 @@ const LARK_MODEL_HOST = `<!doctype html>
   const eolLast = !q.has("noEol");
   // A MARKED line: the model carries the marker character, the DOM renders a glyph. That is the
   // shape that refused every edit for one evening (marker: true, model 23 chars vs field 21).
+  //
+  // WHICH lines are marked is a Set, not "line 0", because the host COPIES the source line's
+  // marker onto the line a break creates — measured live 2026-12-12 01:36, where 'markers' grew
+  // 10 → 11 across one 'o'. A fixture that could only ever mark line 0 could not express the
+  // thing the break verdict actually checks.
   const markerOn = q.has("marker");
-  const isMarker = (i) => markerOn && i === 0;
+  const marked = new Set(markerOn ? [0] : []);
+  const isMarker = (i) => marked.has(i);
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -642,6 +648,14 @@ const LARK_MODEL_HOST = `<!doctype html>
   // The stale-zone fixture (zone-c) exists to prove ranking; it must not be present when a test is
   // about the debounce window, or the fallback read picks it and the test measures the wrong thing.
   const clean = q.has("clean");
+  // A composer that renders MORE than the draft: Lark's reply composer puts the quoted message
+  // inside the same editor root, above the lines, and the host filters it out of 'zone.getNode()'
+  // with an attribute of its own. 'getFlatText(el)' counts it, which is how every o/O gesture in a
+  // reply refused with 'no-agreement' (live 2026-12-12 02:00 → 11:26: dom = quote + model, four
+  // times, to the character).
+  const quoteText = q.get("quote");
+  // A build without 'zone.getNode()': the driver must fall back to the root's flat text.
+  const noNode = q.has("nonode");
   const zoneId = "zone-a";
   window.driverLog = [];
 
@@ -693,7 +707,15 @@ const LARK_MODEL_HOST = `<!doctype html>
     return { zoneId, line, offset };
   };
 
-  const zone = { getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint, getContainer: () => liveRoot };
+  const zone = {
+    getModelText: modelText, length: () => lines.length, getLine: lineObj, pointToOffset, offsetToPoint, getContainer: () => liveRoot,
+    // THE HOST'S OWN LINE LIST, as editor-kit ships it: 'zone.getNode()' is 'this._node.childNodes'
+    // filtered to the children the host considers lines (it drops the ones carrying its own
+    // non-line attribute). 'nonode' models a build without it, which must fall back to the root's
+    // flat text exactly as before.
+    getNode: noNode ? undefined : () => Array.from(liveRoot.childNodes)
+      .filter((n) => n.nodeType === 1 && !n.hasAttribute("data-nonline")),
+  };
 
   // A SECOND zone, rendered somewhere else (a quoted/reply area, in the real composer). The
   // selection can be sitting in it while the user types in this field — which is how every edit
@@ -754,6 +776,14 @@ const LARK_MODEL_HOST = `<!doctype html>
   let liveRoot = el;
   const paint = () => {
     liveRoot.textContent = "";
+    if (quoteText) {
+      // The host's own "this is not a line" marker: 'zone.getNode()' filters on it.
+      const quote = document.createElement("div");
+      quote.className = "msg-quote";
+      quote.setAttribute("data-nonline", "1");
+      quote.textContent = quoteText;
+      liveRoot.appendChild(quote);
+    }
     for (const t of lines) {
       const d = document.createElement("div");
       d.className = "ace-line";
@@ -822,8 +852,25 @@ const LARK_MODEL_HOST = `<!doctype html>
         if (op.t === "retain") { at += op.n; continue; }
         if (op.t === "delete") { apply(at, op.n, ""); continue; }
         if (op.t === "insert") { apply(at, 0, op.s); at += op.s.length; continue; }
-        if (op.t === "enter") { apply(at, 0, "\\n"); at += 1; continue; }
-        if (op.t === "marker") { lineMarkerApplied = op.a && Object.keys(op.a); }
+        if (op.t === "enter") {
+          // A break SPLITS the line it is in: every marker below it moves down one line.
+          const split = offsetToPoint(at);
+          if (split) for (const i of [...marked]) { if (i > split.line) { marked.delete(i); marked.add(i + 1); } }
+          apply(at, 0, "\\n");
+          at += 1;
+          continue;
+        }
+        if (op.t === "marker") {
+          const keys = op.a && Object.keys(op.a);
+          lineMarkerApplied = keys;
+          // ...and the host copies the source line's marker onto the new line - only when the
+          // source line HAD one (an empty attribute set means "plain line"). This is the half a
+          // text newline can never carry, and the break verdict checks it.
+          if (keys && keys.length) {
+            const created = offsetToPoint(at);
+            if (created) marked.add(created.line);
+          }
+        }
       }
       window.driverLog.push("changeset");
     },
@@ -2101,6 +2148,83 @@ async function main() {
       check("...and the beacon says it was ok",
         await evaluate(gPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes('"fixed":"ok"'))`), true);
       try { gPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // THE QUOTED REPLY. Lark's reply composer renders the quoted message INSIDE the same editor
+      // root, above the draft, and the host filters it out of its own line list. `getFlatText(el)`
+      // counts it, so the agreement gate could never pass and the buffer fused quote + draft.
+      // Live 2026-12-12: every o/O refusal was `dom = quote + model`, to the character.
+      const QUOTE = "%20%20This%20is%20the%20quoted%20message%0Aand%20a%20second%20line";
+      const qPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?quote=${QUOTE}&clean`);
+      await waitFor(qPage, "!!window.ready", 10000);
+      await evaluate(qPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("the composer root carries the quote in its flat text",
+        await evaluate(qPage, `window.map().dom.includes("quoted message")`), true);
+      check("...and the host's own line list does not",
+        await evaluate(qPage, `window.map().own.includes("quoted message")`), false);
+      check("...so the model still describes the field",
+        await evaluate(qPage, `window.map().agree`), true);
+      check("...and the chrome above the draft is measured, not guessed",
+        await evaluate(qPage, `window.map().chrome > 0`), true);
+      check("a quoted composer reads as the DRAFT, without the quote",
+        await evaluate(qPage, "window.readDriver()"), "alpha beta gamma\ndelta");
+      // The gesture that cost two evenings, in the composer where it was actually failing.
+      await evaluate(qPage, `window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("o/O lands in a composer that renders a quote",
+        await evaluate(qPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...producing the text plus one newline, and no quote",
+        await evaluate(qPage, "window.readDriver()"), "aaa\nbbb");
+      check("...and the beacon says ok, not no-agreement",
+        await evaluate(qPage, `window.reports.some(r => r.startsWith("lark-break|") && r.includes('"fixed":"ok"'))`), true);
+      // An edit through the model must not touch the chrome.
+      await evaluate(qPage, `window.setLines(["aaa","bbb","ccc"])`);
+      check("a delete in a quoted composer goes through the host",
+        await evaluate(qPage, `window.driver.deleteRange(window.editor, 4, 7)`), true);
+      check("...and removes exactly those characters", await evaluate(qPage, "window.readDriver()"), "aaa\n\nccc");
+      check("...while the quote is still rendered",
+        await evaluate(qPage, `document.querySelector(".msg-quote").textContent.includes("quoted message")`), true);
+      // The caret lives in the buffer's space: place() must translate it back into the root's.
+      check("the caret is written in the draft, not in the quote",
+        await evaluate(qPage, `(() => { window.driver.place(window.editor, 4); return window.driver.cursor(window.editor); })()`), 4);
+      try { qPage.close(); } catch { /* ignore */ }
+    }
+    {
+      // The same composer on a build with MARKERS, which is what the live one has. The marker
+      // table and the chrome offset have to compose: one strips a per-line cell, the other skips
+      // the root's chrome.
+      const QUOTE2 = "quoted";
+      const kPage2 = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?quote=${QUOTE2}&marker&clean`);
+      await waitFor(kPage2, "!!window.ready", 10000);
+      await evaluate(kPage2, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("a marked, quoted composer still agrees",
+        await evaluate(kPage2, `window.map().agree`), true);
+      check("...and the markers are counted", await evaluate(kPage2, `window.map().markers > 0`), true);
+      await evaluate(kPage2, `window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("o/O lands on a marked line in a quoted composer",
+        await evaluate(kPage2, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      check("...with the new line carrying the source line's marker",
+        await evaluate(kPage2, `window.map().markers`), 2);
+      try { kPage2.close(); } catch { /* ignore */ }
+    }
+    {
+      // A build WITHOUT the host's line list: nothing to compare against but the root, so the
+      // quote is indistinguishable from the draft. This is the pre-fix behaviour, kept visible on
+      // purpose — it is the floor, not an acceptable end state.
+      const nPage3 = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?quote=quoted&nonode&clean`);
+      await waitFor(nPage3, "!!window.ready", 10000);
+      await evaluate(nPage3, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      check("with no line list there is no own-text to compare",
+        await evaluate(nPage3, `window.map().own === null`), true);
+      await evaluate(nPage3, `window.setLines(["aaabbb"]); window.reports.length = 0`);
+      check("...so a quoted composer refuses, and says both texts",
+        await evaluate(nPage3, `(() => {
+          const ok = window.driver.insertParagraphAt(window.editor, 3);
+          return !ok && window.reports.some(r => r.startsWith("lark-break|") && r.includes("no-agreement"));
+        })()`), true);
+      try { nPage3.close(); } catch { /* ignore */ }
     }
     {
       // A build with no reachable insertEnter class: refuse, do not substitute a text newline, and

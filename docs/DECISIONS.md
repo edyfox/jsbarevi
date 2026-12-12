@@ -2057,3 +2057,68 @@ Also: the earlier refusal paths in `insertParagraphAt` no longer refuse silently
 `no-agreement` (with both texts) are reported, because "true but useless" is what cost this round.
 
 Test count 214 / 0.
+
+**0.15.0: the composer is not the document — a quoted reply is chrome (live, 2026-12-12 11:26).**
+
+`o`/`O` "regressed" twenty minutes after the 01:36 proof and the overnight note blamed the 0.14.8
+flush. The beacon log says otherwise, and it says it arithmetically. Every `no-agreement` refusal
+that night was `dom = quote + model`, to the character:
+
+```
+02:00:00  model This/is/a/test.  (4 lines)   dom 9 = quote 5 + model 4
+02:00:32  model aaa/bbb/ccc      (3)         dom 8 = quote 5 + model 3
+02:01:23  model this/is          (2)         dom 7 = quote 5 + model 2
+11:26:38  model this/is          (2)         dom 7 = quote 5 + model 2
+```
+
+The quote was the message he had just sent at 01:59 and was REPLYING to. Every test before 02:00
+was in a composer with no quote in it, which is the whole of the "regression". 0.14.8 changed the
+REPORT, not the condition: `agreesWith(zone, raw, dom.getFlatText(el))` was byte-identical to
+0.14.7's. A new diagnostic that finally printed both texts is not a new defect.
+
+**The mistake was ours and it was old**: `getFlatText(el)` was treated as "the field's text". It
+is "everything the editor root renders" - the draft AND chrome that belongs to no draft: a
+quoted-reply preview (whole lines, above the cursor) and, in an earlier case, an `@mention` atom
+(the model holds placeholder spaces where the DOM holds text).
+
+The host already knows the difference. From `common/529c108be6.js` in `main-window.asar`:
+
+```js
+// zone state
+getContainer() { return this._node }
+getNode()      { const e = this._node.childNodes;
+                 return Array.from(e).filter(n => !(n instanceof Element && n.getAttribute(NON_LINE))) }
+getModelText() { return this.lines.reduce((acc, l) => acc + l.getModelText(), "") }
+```
+
+`getNode()` is the zone's own LINE LIST, filtered by the host's own "this is not a line"
+attribute. That is the DOM side of every comparison from now on. `getFlatText(el)` stays only as a
+fallback for a build that exposes no line list.
+
+**Consequences, in order of how much they cost:**
+
+- **The agreement gate can pass in a reply**, so `o`/`O`, `x`, `dw`, `dd` and typing work there.
+- **The buffer is the draft again.** Falling back to `dom` while the model disagreed fused the
+  quote into the engine's document (measured 02:00:12: buffer
+  `This / '' / is / a / test. / this. / is. / a. / test.`), which is why the follow-up `dd` was
+  refused at offset 30..34 - it was addressing a document that does not exist.
+- **One measured number reconciles the two flat spaces.** `chrome` = the flat offset of the zone's
+  first line inside the root, measured with `flatOffsetAt`, refreshed by every read. The buffer's
+  offsets are root offsets minus chrome; every DOM write adds it back (`place`, `project`,
+  `snapRange`, `snapInsert`, `caretRect`, `rangeRects`). It is 0 in every composer without chrome,
+  so an ordinary field pays nothing and behaves exactly as before.
+- **The map now prints the answer**: `own` (the zone's lines), `ownLen`, `lineNodes`, `chrome`, and
+  per line its `_node` text next to its model text. The next ambiguity is one run away, not two
+  evenings.
+
+Pinned by `/larkmodel?quote=<text>&clean` (unmarked and `&marker`): the root carries the quote and
+the zone does not, the read is the draft, a break lands with its marker copied, a delete leaves the
+quote rendered, and `place`/`cursor` round-trip a buffer offset through the chrome. `/larkmodel?quote&nonode`
+keeps the old behaviour visible on purpose: with no line list there is nothing to compare against
+but the root, and the gesture still refuses and says so.
+
+Also in this version: the fixture can now carry a marker onto the line a break creates (a Set, not
+"line 0"), because the host does that - measured 01:36, `markers` 10 → 11 across one `o` - and the
+break verdict checks it.
+
+Test count 232 / 0.

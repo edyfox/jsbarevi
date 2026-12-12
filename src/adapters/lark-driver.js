@@ -223,6 +223,83 @@ function zoneCandidates(content, host, node) {
 
 const RANK_NAME = ["container", "near-container", "selection", "cached"];
 
+/**
+ * THE ZONE'S OWN LINE NODES, from the host's own accessor.
+ *
+ * `zone.getNode()` is the editor-kit zone state's `this._node.childNodes`, filtered by the host
+ * itself to the nodes it considers LINES (it drops children carrying its own non-line
+ * attribute) — `common/529c108be6.js`, read out of `main-window.asar` 2026-12-12. That makes it
+ * the only honest answer to "which DOM nodes are my document": the composer ROOT also renders
+ * chrome that is not part of the draft (a quoted-reply preview, mention chips), and
+ * `getFlatText(el)` counts all of it.
+ *
+ * THE LIVE FAILURE THIS EXPLAINS (beacons.log, 2026-12-12 02:00 → 11:26). Every `no-agreement`
+ * refusal was `dom = quote + model`, to the character:
+ *
+ *   02:00:00  model "This/is/a/test."  (4 lines)  dom 9 = quote 5 + model 4
+ *   02:00:32  model "aaa/bbb/ccc"      (3)        dom 8 = quote 5 + model 3
+ *   02:01:23  model "this/is"          (2)        dom 7 = quote 5 + model 2
+ *   11:26:38  model "this/is"          (2)        dom 7 = quote 5 + model 2
+ *
+ * The quote was the message the user had just sent and was REPLYING to. `o`/`O` worked all
+ * evening because every test before 02:00 was in a composer with no quote in it. The 0.14.8
+ * `flushPendingInput` was innocent: that commit added this report, not the condition.
+ */
+function zoneLineNodes(zone) {
+  try {
+    const state = zone && zone.state;
+    const get = state && state.getNode;
+    if (typeof get !== "function") return null;
+    const nodes = get.call(state);
+    if (!nodes) return null;
+    const out = [];
+    const len = typeof nodes.length === "number" ? nodes.length : 0;
+    for (let i = 0; i < len; i++) {
+      const n = nodes[i];
+      // A detached line renders nothing: it is not this field's document any more.
+      if (n && n.nodeType === 1 && nodeLive(n)) out.push(n);
+    }
+    return out.length ? out : null;
+  } catch { return null; }
+}
+
+/**
+ * The text the zone's OWN lines render — the DOM side of every comparison.
+ *
+ * Null means "this host does not expose its line list", and every caller then falls back to
+ * `getFlatText(el)`, which is exactly the previous behaviour.
+ */
+function zoneDomText(zone) {
+  const nodes = zoneLineNodes(zone);
+  if (!nodes) return null;
+  try { return nodes.map((n) => dom.textOfBlock(n)).join("\n"); } catch { return null; }
+}
+
+/**
+ * How much flat text of the ROOT precedes the zone's first line.
+ *
+ * Non-zero only when the composer renders chrome above the draft (a quoted reply). The engine's
+ * buffer is the draft, the browser's flat offsets are root-based, and this is the one number
+ * that reconciles them. Measured here, on a real element, never guessed from a shape.
+ */
+function chromeOffset(node, zone) {
+  const nodes = zoneLineNodes(zone);
+  if (!nodes || !nodes.length) return 0;
+  let off = 0;
+  try { off = dom.flatOffsetAt(node, nodes[0], 0); } catch { return 0; }
+  return Number.isFinite(off) && off > 0 ? off : 0;
+}
+
+/**
+ * The measured chrome per attach element, refreshed by every `read`.
+ *
+ * It lives in a WeakMap for the same reason `ZONES` does: `place` runs on the selection hot path
+ * (a mouse drag calls it per move) and must not re-walk the content state. A read refreshes it,
+ * and a composer without chrome pays nothing.
+ */
+const CHROME = new WeakMap();
+const chromeOf = (node) => CHROME.get(node) || 0;
+
 /** Does this zone's text describe the field, allowing for line markers? */
 function agreesWith(zone, raw, domText) {
   if (raw === null || domText === null) return false;
@@ -260,8 +337,10 @@ function zoneOf(node) {
     if (!best) best = entry;
     if (domText === null) break;
     // Agreement is tested with the SAME ruler the edit path uses, markers included - otherwise a
-    // marked composer never looks like it agrees and a stale zone outranks it.
-    if (agreesWith(entry, modelTextOf(entry), domText)) {
+    // marked composer never looks like it agrees and a stale zone outranks it. And the DOM side is
+    // the zone's OWN lines when the host exposes them: the root also renders chrome (a quote
+    // preview) that is not part of any draft, which would make every zone look like a disagreement.
+    if (agreesWith(entry, modelTextOf(entry), zoneDomText(entry) ?? domText)) {
       ZONES.set(node, cand.id);
       return { ...entry, from: entry.from + "+agree" };
     }
@@ -393,10 +472,28 @@ function readBoth(node) {
   const hostNow = hostEditorOf(node);
   if (hostNow) flushPendingInput(hostNow);
   const live = nodeLive(node);
-  const domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
-  if (!modelOn()) return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
+  let domText = live ? trimTrailingEmpties(dom.getFlatText(node)) : null;
+  if (!modelOn()) {
+    CHROME.delete(node);
+    return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
+  }
   const zone = zoneOf(node);
-  if (!zone) return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
+  if (!zone) {
+    CHROME.delete(node);
+    return { text: domText === null ? dom.getFlatText(node) : domText, zone: null, model: false, table: null };
+  }
+  // THE DOM SIDE IS THE ZONE'S OWN LINES, not the root's flat text. A composer can render chrome
+  // above the draft (a quoted-reply preview) that the model does not have and the document does
+  // not contain; comparing against the root makes agreement impossible and fuses the quote into
+  // the engine's buffer. `null` here means the host exposes no line list, and the root stands in.
+  const ownDom = zoneDomText(zone);
+  if (ownDom !== null) {
+    const chrome = chromeOffset(node, zone);
+    if (chrome > 0) CHROME.set(node, chrome); else CHROME.delete(node);
+    domText = trimTrailingEmpties(ownDom);
+  } else {
+    CHROME.delete(node);
+  }
   const raw = modelTextOf(zone);
   if (raw === null) return { text: domText === null ? "" : domText, zone, model: false, table: null };
   if (domText === null) {
@@ -472,14 +569,19 @@ function applyRange(node, from, to, text) {
   const body = text === undefined || text === null ? "" : String(text);
   const ruler = readBoth(node);
   const zone = ruler.zone;
-  const domText = dom.getFlatText(node);
+  const rootText = dom.getFlatText(node);
+  const ownText = zone ? zoneDomText(zone) : null;
   const stale = !!zone && !ruler.model;
   if (stale) {
     reportRange({
       why: "stale-model", from, to, len: Math.max(0, to - from),
       zone: zone ? String(zone.zoneId).slice(0, 8) : null,
       zoneFrom: zone ? zone.from : null,
-      model: String(modelTextOf(zone) ?? "").slice(0, 60), dom: String(domText).slice(0, 60),
+      model: String(modelTextOf(zone) ?? "").slice(0, 60),
+      dom: String(rootText).slice(0, 60),
+      // The zone's own lines, when the host exposes them: a difference between `own` and `dom`
+      // is composer chrome (a quote preview), and it is NOT a stale model.
+      own: ownText === null ? null : String(ownText).slice(0, 60),
     });
   }
 
@@ -627,10 +729,12 @@ export const larkDriver = {
   // --- read (the host's own document; the DOM only when the two disagree) ---
   read: (el) => readText(el),
   blocks: (el) => dom.getBlocks(el),
-  offsetAt: (el, node, offset) => dom.flatOffsetAt(el, node, offset),
+  offsetAt: (el, node, offset) => Math.max(0, dom.flatOffsetAt(el, node, offset) - chromeOf(el)),
   // The caret lives in the same document as `read`, or the engine and the driver disagree
-  // about where the end is (that was the second half of the phantom-line bug).
-  cursor: (el) => Math.min(dom.flatOffsetFromSelection(el), readText(el).length),
+  // about where the end is (that was the second half of the phantom-line bug). The browser's
+  // offset is root-based: with chrome above the draft, the buffer's position is that offset
+  // minus the chrome, never the offset itself.
+  cursor: (el) => Math.min(Math.max(0, dom.flatOffsetFromSelection(el) - chromeOf(el)), readText(el).length),
 
   // --- caret and projection (the host tracks this selection) ---------------
   // One plain DOM write, deliberately. 0.10.8-0.10.10 replaced this with "place, read the
@@ -643,7 +747,7 @@ export const larkDriver = {
     // Never write a caret into a node the host may have discarded: that is the duplicated edit box
     // Lark does not acknowledge. A dead node is not a target; the model is (see `placeExact`).
     if (!nodeLive(el)) return true;
-    dom.setCursorAt(el, offset);
+    dom.setCursorAt(el, offset + chromeOf(el));
     return true;
   },
   /**
@@ -691,11 +795,22 @@ export const larkDriver = {
     reportBreak({ fixed: got && got.start === want && got.len === 0 ? "caret-ok" : "caret-off", want, got, offset, markers: table ? table.markers : 0 });
     return true;
   },
-  project: (el, from, to) => { dom.projectRange(el, from, to); return true; },
+  project: (el, from, to) => { const c = chromeOf(el); dom.projectRange(el, from + c, to + c); return true; },
 
   // --- ranges -------------------------------------------------------------
-  snapRange: (el, from, to) => dom.snapRange(el, from, to),
-  snapInsert: (el, offset) => dom.snapInsert(el, offset),
+  // Snapping is about ATOMIC nodes, and those are found by walking the root, so the offsets go
+  // out to the root's space and come back to the buffer's. Zero shift on an ordinary composer.
+  snapRange: (el, from, to) => {
+    const c = chromeOf(el);
+    if (!c) return dom.snapRange(el, from, to);
+    const r = dom.snapRange(el, from + c, to + c);
+    return { from: Math.max(0, r.from - c), to: Math.max(0, r.to - c) };
+  },
+  snapInsert: (el, offset) => {
+    const c = chromeOf(el);
+    if (!c) return dom.snapInsert(el, offset);
+    return Math.max(0, dom.snapInsert(el, offset + c) - c);
+  },
 
   // --- edits --------------------------------------------------------------
   deleteRange(el, from, to) {
@@ -743,9 +858,13 @@ export const larkDriver = {
       // rulers disagree - the exact trap the gesture was banned for. So: no model, no break.
       const raw = zone ? modelTextOf(zone) : null;
       if (!zone || raw === null) { reportBreak({ fixed: "no-model", offset }); return false; }
-      if (!agreesWith(zone, raw, dom.getFlatText(el))) {
+      // The DOM side is the ZONE's own lines: the root can render chrome (a quoted reply) that
+      // belongs to no draft, and comparing against it refuses every gesture in a reply.
+      const ownText = zoneDomText(zone);
+      const against = ownText === null ? dom.getFlatText(el) : ownText;
+      if (!agreesWith(zone, raw, against)) {
         // The rulers disagree even after a flush: report both, so the next diagnosis has the text.
-        reportBreak({ fixed: "no-agreement", offset, model: JSON.stringify(raw).slice(0, 60), dom: JSON.stringify(dom.getFlatText(el)).slice(0, 60) });
+        reportBreak({ fixed: "no-agreement", offset, model: JSON.stringify(raw).slice(0, 60), dom: JSON.stringify(against).slice(0, 60) });
         return false;
       }
       const table = markerTable(zone, raw);
@@ -790,7 +909,10 @@ export const larkDriver = {
         const check = modelTextOf(zoneOf(el) || zoneNow) || null;
         restored = check !== null && markerTable(zoneOf(el) || zoneNow, check).visible === before;
       } catch { restored = false; }
-      reportBreak({ fixed: restored ? "mismatch-restored" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: String(after).slice(0, 60) });
+      reportBreak({ fixed: restored ? "mismatch-restored" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: String(after).slice(0, 60),
+        // WHY it failed, not just that it did: content, line count and the new line's marker are
+        // three independent claims, and "mismatch" alone cost a night of guessing (2026-12-12).
+        sameText: after === want, grew, linesWas: table.rows.length, linesNow, newMarked, wantMarked, rawNow: String(rawNow || "").slice(0, 40) });
       return false;
     }
     const snapshot = () => dom.getFlatText(el);
@@ -813,8 +935,8 @@ export const larkDriver = {
   },
 
   // --- geometry -----------------------------------------------------------
-  caretRect: (el, offset) => dom.caretRect(el, offset),
-  rangeRects: (el, from, to, opts) => dom.rangeRects(el, from, to, opts),
+  caretRect: (el, offset) => dom.caretRect(el, offset + chromeOf(el)),
+  rangeRects: (el, from, to, opts) => { const c = chromeOf(el); return dom.rangeRects(el, from + c, to + c, opts); },
 };
 
 /**
@@ -1036,16 +1158,30 @@ export function larkModelMap(node) {
   } catch { containerOk = "-"; }
   let lines = [];
   let raw = null;
+  let ownDom = null;
+  let lineNodes = null;
+  let chrome = 0;
   if (zone) {
     raw = modelTextOf(zone);
+    ownDom = zoneDomText(zone);
+    lineNodes = zoneLineNodes(zone);
+    chrome = chromeOffset(node, zone);
     try {
       const count = zone.state.length();
       for (let i = 0; i < count && i < 40; i++) {
         const line = zone.state.getLine(i);
         const text = line && typeof line.getModelText === "function" ? line.getModelText() : null;
+        // The line's OWN rendered node, when the host links it: this is the field that separates
+        // "the model is wrong" from "we were reading the wrong DOM text" in a single run.
+        let domText = null;
+        try {
+          const ln = line && line._node;
+          domText = ln ? JSON.stringify(dom.textOfBlock(ln)).slice(0, 40) : null;
+        } catch { domText = null; }
         lines.push({
           i,
           text: text === null ? null : JSON.stringify(text).slice(0, 40),
+          dom: domText,
           len: line && typeof line.length === "function" ? line.length() : null,
           marker: line && typeof line.hasLineMarker === "function" ? line.hasLineMarker() : null,
           start: typeof zone.state.pointToOffset === "function" && text !== null
@@ -1116,6 +1252,12 @@ export function larkModelMap(node) {
     raw: raw === null ? null : JSON.stringify(raw).slice(0, 60),
     domLen: domText === null ? null : domText.length,
     dom: domText === null ? null : JSON.stringify(domText).slice(0, 60),
+    // The zone's OWN lines, and how much root text precedes them. `own` is what the agreement test
+    // uses; `chrome` > 0 means the composer is rendering something above the draft (a quote).
+    ownLen: ownDom === null ? null : ownDom.length,
+    own: ownDom === null ? null : JSON.stringify(ownDom).slice(0, 60),
+    lineNodes: lineNodes === null ? null : lineNodes.length,
+    chrome: chrome || null,
     modelVisible: JSON.stringify(ruler.text).slice(0, 60),
     containerOk,
     zones: zoneIds.slice(0, 6).map((id) => String(id).slice(0, 8)),

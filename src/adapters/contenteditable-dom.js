@@ -44,8 +44,15 @@ function isPlaceholderBR(br) {
   return true;
 }
 
-/** Text of one block, with placeholder BRs contributing nothing. */
-function blockText(block) {
+/**
+ * Text of one block, with placeholder BRs contributing nothing.
+ *
+ * Exported as `textOfBlock` for the Lark driver: a host that exposes its own line list
+ * (`zone.getNode()`) hands back LINE NODES, and the driver has to read their text without
+ * going through `getFlatText`, which walks the whole composer root and picks up chrome that
+ * is not part of the draft.
+ */
+export function textOfBlock(block) {
   if (block.nodeType === 3) return block.textContent.replace(ZERO_WIDTH, "");
   // A block with NO text of its own is an EMPTY LINE, however many <br>s it carries: those
   // are placeholders a host pads an empty block with, not line breaks. Google Keep leaves
@@ -89,7 +96,7 @@ function childIdx(node) {
 
 /** The flat text the engine edits. */
 export function getFlatText(el) {
-  return getBlocks(el).map(blockText).join("\n");
+  return getBlocks(el).map(textOfBlock).join("\n");
 }
 
 /**
@@ -163,7 +170,7 @@ export function flatOffsetAt(el, targetNode, targetOff) {
     if (block === targetNode || (block.contains && block.contains(targetNode))) {
       return flatPos + offsetInBlock(block, targetNode, targetOff);
     }
-    flatPos += blockText(block).length;
+    flatPos += textOfBlock(block).length;
   }
   // A container-level position: between blocks.
   if (targetNode === el) {
@@ -171,7 +178,7 @@ export function flatOffsetAt(el, targetNode, targetOff) {
     for (let j = 0; j < blocks.length; j++) {
       if (j > 0) flatPos++;
       if (childIdx(blocks[j]) >= targetOff) return flatPos;
-      flatPos += blockText(blocks[j]).length;
+      flatPos += textOfBlock(blocks[j]).length;
     }
   }
   return flatPos;
@@ -252,13 +259,13 @@ export function selectionFromFlatOffset(el, offset) {
   for (let i = 0; i < blocks.length; i++) {
     if (i > 0) flatPos++;
     const block = blocks[i];
-    const len = blockText(block).length;
+    const len = textOfBlock(block).length;
     if (offset <= flatPos + len) return domPosInBlock(block, offset - flatPos);
     flatPos += len;
   }
   if (blocks.length) {
     const last = blocks[blocks.length - 1];
-    return domPosInBlock(last, blockText(last).length);
+    return domPosInBlock(last, textOfBlock(last).length);
   }
   return { node: el, offset: 0 };
 }
@@ -479,7 +486,7 @@ function seedEmptyBlock(el, offset) {
   for (let i = 0; i < blocks.length; i++) {
     if (i > 0) at++;
     const block = blocks[i];
-    const len = blockText(block).length;
+    const len = textOfBlock(block).length;
     if (offset <= at + len) {
       if (block === el || block.nodeType !== 1 || len > 0) return null;
       // Already a line of its own? Nothing to do.
