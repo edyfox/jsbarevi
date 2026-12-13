@@ -659,6 +659,10 @@ const LARK_MODEL_HOST = `<!doctype html>
   // A HOST THAT LEAVES ITS REPLACED RENDER IN THE DOM. The root then holds the whole document twice,
   // reading it returns two copies, and every o/O refused with no-agreement (live 2026-12-13 02:44).
   const doubled = q.has("doubled");
+  // AN EMPTY COMPOSER PADDED WITH A NON-EDITABLE WRAPPER around a real <br>: the shape Lark renders
+  // when the field is empty. It must NOT read as one indivisible character (live 2026-12-13: after
+  // 'dG' the document read as a single U+FFFC and every later edit refused).
+  const padWhenEmpty = q.has("padempty");
   // A host that answers one newline with TWO, i.e. a different document than the one asked for.
   // That is the measured o/O failure (ourLines 7 vs hostLines 6) and the reason the gesture needs
   // a verdict on the MODEL, not on the screen.
@@ -834,6 +838,11 @@ const LARK_MODEL_HOST = `<!doctype html>
         chip.textContent = "@Lifu Tang";
         d.appendChild(chip);
         d.appendChild(document.createTextNode(" test "));
+      } else if (t === "" && padWhenEmpty && i === 0) {
+        const pad = document.createElement("span");
+        pad.setAttribute("contenteditable", "false");
+        pad.appendChild(document.createElement("br"));
+        d.appendChild(pad);
       } else if (t === "" && placeholderHint && emptyDoc && i === 0) d.textContent = placeholderHint;
       else if (t === "") d.appendChild(document.createElement("br")); else d.textContent = t;
       liveRoot.appendChild(d);
@@ -2290,6 +2299,16 @@ async function main() {
         await evaluate(hPage, `window.driver.insertTextAt(window.editor, 0, "hi")`), true);
       check("...leaving exactly that text", await evaluate(hPage, "window.readDriver()"), "hi");
       check("...and the host removed its hint", await evaluate(hPage, `document.getElementById("editor").hasAttribute("data-placeholder")`), false);
+      // THE SAME ON A HOST THAT PADS AN EMPTY FIELD WITH A NON-EDITABLE WRAPPER: one `<br>` inside
+      // `contenteditable="false"` is layout, not a character, and it must not read as U+FFFC.
+      const padPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?padempty&clean`);
+      await waitFor(padPage, "!!window.ready", 10000);
+      await evaluate(padPage, `document.getElementById("editor").focus()`);
+      await sleep(150);
+      await evaluate(padPage, `window.setLines([""])`);
+      check("an empty field padded with a non-editable wrapper reads as EMPTY",
+        await evaluate(padPage, "window.readDriver()"), "");
+      check("...and the padding is not counted as an atom", await evaluate(padPage, `window.map().agree`), true);
       try { hPage.close(); } catch { /* ignore */ }
     }
     {

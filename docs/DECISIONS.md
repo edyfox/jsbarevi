@@ -2581,3 +2581,23 @@ read the harness-sweep/lark-focus pair after one `dG` and see whether Lark built
 received focus.
 
 Test count 309 / 0.
+
+**engine 0.7.5 / lark 0.17.13: content-less is not content.**
+
+`dG` still wedged the widget after the hint was excluded, and the beacon said why:
+
+```
+edit-reverted {"from":0,"to":4,"prev":"this","next":"","actual":"￼"}
+```
+
+`actual` is what `read` returned - one U+FFFC - so an "atom" with no text was still being collapsed. It is
+the **padding an empty composer gets**: a non-editable wrapper holding a real `<br>`. `textOfBlock` and
+`atomicSpans` now require an atom to CONTRIBUTE something (`atomContributes`: an `img`, or non-empty text),
+so layout padding is layout in both rulers and an empty field reads as empty.
+
+This is the third time one character has been manufactured rather than observed in this driver: our stamp,
+the host's hint, and now its padding. The rule they share is worth keeping: **a reading may not invent a
+character that has no content behind it.**
+
+Pinned by `/larkmodel?padempty&clean`: an empty field padded with a non-editable wrapper reads as `""` and
+the rulers agree.

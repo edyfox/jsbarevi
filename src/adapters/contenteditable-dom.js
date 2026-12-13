@@ -47,8 +47,23 @@ function isPlaceholderBR(br) {
 /** The selector that means "this node is one indivisible thing", shared with `atomicSpans`. */
 export const ATOM_SELECTOR = '[contenteditable="false"], [data-mention], [data-meta-block-props], img';
 
+/**
+ * AN ATOM HAS TO CONTRIBUTE SOMETHING. A host pads an empty composer with a node that is not editable
+ * either - an empty wrapper holding a real `<br>` - and treating that as "one indivisible character"
+ * made an EMPTY field read as a single U+FFFC (live 2026-12-13: `dG` on "this" left `actual:"￼"`, and
+ * every later edit refused against a document nobody could see). Content-less is not content.
+ */
+const atomContributes = (el) => {
+  try {
+    if (!el) return false;
+    if (el.nodeName === "IMG") return true;
+    return !!(el.textContent || "").trim().length;
+  } catch { return false; }
+};
 const isAtomNode = (el) => {
-  try { return !!(el && el.nodeType === 1 && el.matches && el.matches(ATOM_SELECTOR)); } catch { return false; }
+  try {
+    return !!(el && el.nodeType === 1 && el.matches && el.matches(ATOM_SELECTOR) && atomContributes(el));
+  } catch { return false; }
 };
 
 /**
@@ -583,6 +598,7 @@ export function atomicSpans(el) {
   // the host refuses to let that cell be edited character by character.
   for (const node of el.querySelectorAll(ATOM_SELECTOR)) {
     if (hint && (node.textContent || "").trim() === hint.trim()) continue;
+    if (!atomContributes(node)) continue;
     const start = flatOffsetAt(el, node.parentNode, childIdx(node));
     spans.push({ start, end: start + countChars(node), node });
   }
