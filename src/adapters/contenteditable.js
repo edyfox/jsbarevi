@@ -443,7 +443,12 @@ export class ContenteditableAdapter {
    * does not, because a detached node still reports its attribute (measured 2026-12-13).
    */
   _isOurs() {
-    return !!(this.el && this.el.isContentEditable && this.el.isConnected);
+    if (!this.el || !this.el.isContentEditable || !this.el.isConnected) return false;
+    // AND THE HOST ITSELF KNOWS BETTER. A model host disposes a composer by dropping its zone while
+    // leaving the element in the page (`ggdG` in Lark leaves the user typing into a "disposed text
+    // area"), so the driver is asked when it can answer.
+    const live = this.driver && typeof this.driver.isLive === "function" ? this.driver.isLive(this.el) : true;
+    return live !== false;
   }
 
   _onSelectionChange() {

@@ -89,6 +89,8 @@ export const domDriver = {
   snapRange: (el, from, to) => dom.snapRange(el, from, to),
   /** Where text may be inserted: never inside an unbreakable element. */
   snapInsert: (el, offset) => dom.snapInsert(el, offset),
+  // A plain host has no document of its own: being in the page is the whole test.
+  isLive: (el) => !!el && el.isConnected,
   /**
    * The atom an incoming host selection covers EXACTLY, or null.
    *

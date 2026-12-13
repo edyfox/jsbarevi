@@ -1264,6 +1264,38 @@ export const larkDriver = {
     return healed;
   },
 
+  /**
+   * IS THIS FIELD STILL ALIVE IN THE HOST'S OWN TERMS?
+   *
+   * `isConnected` is not enough: Lark DISPOSES the old composer by dropping its zone from the content
+   * state while leaving the element in the document (measured 2026-12-13, `ggdG` leaves the user typing
+   * into "a disposed text area"). Only the host knows, so this asks it: is there a zone whose container
+   * is this element? Anywhere else - a replaced widget, a discarded tree - the answer is no, and the
+   * adapter releases and lets the new composer be claimed.
+   */
+  isLive(el) {
+    if (!el || !el.isConnected) return false;
+    const host = hostEditorOf(el);
+    if (!host || typeof host.getContentState !== "function") return true;   // cannot tell: assume live
+    let content = null;
+    try { content = host.getContentState(); } catch { return true; }
+    const ids = zoneIdsOf(content);
+    // A HOST WITH NO ZONES IS NOT A DISPOSED COMPOSER - it is a build that exposes `insertData` and
+    // no addressable model (the shared fixture is exactly that). Only a host that HAS zones and none
+    // of them this element has thrown the field away.
+    if (!ids.length) return true;
+    for (const id of ids) {
+      let root = null;
+      try {
+        const st = content.getZoneState(id);
+        root = st && typeof st.getContainer === "function" ? st.getContainer() : null;
+      } catch { root = null; }
+      if (!root) continue;
+      if (root === el || (root.contains && root.contains(el)) || (el.contains && el.contains(root))) return true;
+    }
+    return false;
+  },
+
   // --- geometry -----------------------------------------------------------
   caretRect: (el, offset) => dom.caretRect(el, bufToDom(el, offset)),
   rangeRects: (el, from, to, opts) => dom.rangeRects(el, bufToDom(el, from), bufToDom(el, to), opts),

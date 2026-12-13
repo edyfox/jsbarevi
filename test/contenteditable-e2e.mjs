@@ -901,9 +901,13 @@ const LARK_MODEL_HOST = `<!doctype html>
     insertLineMarker(attrs) { this.__ops.push({ t: "marker", a: attrs }); return this; }
   }
 
+  // A HOST THAT DISPOSES THE COMPOSER: the element stays in the page, the zone is gone. That is what
+  // Lark does to the widget it replaces, and 'isConnected' cannot see it (live 2026-12-13, ggdG).
+  let zoneDisposed = false;
+  window.disposeZone = () => { zoneDisposed = true; };
   const contentState = {
     content: new Map(clean ? [[zoneId, zone]] : [["zone-c", zoneC], [zoneId, zone], ["zone-b", zoneB]]),
-    getZoneState: (id) => (id === zoneId ? zone : (!clean && id === "zone-b" ? zoneB : (!clean && id === "zone-c" ? zoneC : null))),
+    getZoneState: (id) => (zoneDisposed ? null : (id === zoneId ? zone : (!clean && id === "zone-b" ? zoneB : (!clean && id === "zone-c" ? zoneC : null)))),
     // Apply a changeset in op order. A break is "enter"; the marker op records the attributes the
     // host copies onto the new line, which is the half a text newline can never carry.
     apply(cs) {
@@ -2729,6 +2733,17 @@ async function main() {
       await evaluate(gPage, `document.getElementById("editor").focus()`);
       await sleep(120);
       check("a field is live to begin with", await evaluate(gPage, "window.handle.adapter._isOurs()"), true);
+      // DISPOSED, NOT DETACHED: the element is still in the page and still contenteditable, and only
+      // the host's own zone state says the field is gone (Lark replaces the composer this way).
+      const zPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?clean`);
+      await waitFor(zPage, "!!window.ready", 10000);
+      await evaluate(zPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      check("the driver says a live composer is live", await evaluate(zPage, `window.driver.isLive(window.editor)`), true);
+      await evaluate(zPage, `window.disposeZone()`);
+      check("...and a composer whose zone the host dropped is NOT live",
+        await evaluate(zPage, `window.driver.isLive(window.editor)`), false);
+      try { zPage.close(); } catch { /* ignore */ }
       await evaluate(gPage, `(() => {
         const el = document.getElementById("editor");
         el.remove();

@@ -2489,3 +2489,23 @@ Pinned on the shared fixture: a live field reports `_isOurs()`, removing it and 
 event destroys the adapter, and `_isOurs()` then says no.
 
 Test count 298 / 0.
+
+**engine 0.7.2 / lark 0.17.9: "disposed" is not "detached" — ask the host.**
+
+Edward: "ggdG still puts me into a disposed text area." The 0.7.1 fix used `isConnected`, which is the
+wrong test for this host: **Lark disposes the composer by dropping its zone from the content state and
+leaving the element in the page**. Still connected, still `contentEditable`, and completely dead - so the
+adapter held on and the user typed into a corpse.
+
+Only the host knows, so the driver answers: `isLive(el)` walks the content state and asks whether any zone
+still has this element for a container.
+
+- `isLive` is part of the driver surface: the plain driver returns `isConnected`, the Lark driver asks the
+  zone state. `_isOurs()` uses it after the cheap checks.
+- **A host with no zones is NOT a disposed composer** - it is a build that exposes `insertData` and no
+  addressable model (the shared fixture is exactly that, and it caught this on the first run). Only a host
+  that HAS zones, none of them this element, has thrown the field away.
+
+Pinned twice: on the shared fixture a live field reports `_isOurs()` and dropping the element makes it
+die; on the Lark fixture `driver.isLive()` is true, and after the host drops the zone (element still
+attached) it is false.
