@@ -49,7 +49,7 @@
     "CREDITS.md"
   ],
   "harnesses": {
-    "extension": "0.8.9",
+    "extension": "0.9.0",
     "lark": "0.17.13"
   }
 }
