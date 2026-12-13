@@ -910,7 +910,8 @@ const LARK_MODEL_HOST = `<!doctype html>
     getZoneState: (id) => (zoneDisposed ? null : (id === zoneId ? zone : (!clean && id === "zone-b" ? zoneB : (!clean && id === "zone-c" ? zoneC : null)))),
     // Apply a changeset in op order. A break is "enter"; the marker op records the attributes the
     // host copies onto the new line, which is the half a text newline can never carry.
-    apply(cs) {
+    apply(cs, opts) {
+      if (opts && opts.type) window.driverLog.push("apply-type:" + opts.type);
       let at = 0;
       for (const op of (cs && cs.__ops) || []) {
         if (op.t === "retain") { at += op.n; continue; }
@@ -2202,6 +2203,25 @@ async function main() {
       check("the fixture starts with an UNMARKED first line",
         await evaluate(oPage, `window.map().markers`), 0);
       await evaluate(oPage, `window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
+      // `o` ON THE ONLY LINE = a break at the very end of the document, which the host's clamp cannot
+      // express: our write lands one cell short, our verdict says ok, and the host then discards the
+      // whole composer (live 2026-12-13). Refused until it can be driven through the host's own Return.
+      await evaluate(oPage, `window.setLines(["aaa"]); window.reports.length = 0`);
+      // `o` ON THE ONLY LINE = a break at the very END of the document. The host allows the trailing
+      // line; what it needs is its OWN apply type, or the model gains a line it did not build and the
+      // composer is thrown away (live 2026-12-13).
+      check("o on the last line lands, through the host's own Return",
+        await evaluate(oPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
+      // The buffer trims a trailing newline by design (the engine adds its own EOL), so the proof that
+      // the host really has the trailing line is the HOST's model, not our read.
+      check("...and the host's document has the trailing empty line it allows",
+        await evaluate(oPage, "window.modelText()"), "aaa\n*\n");
+      check("...while the buffer stays the one line it edits",
+        await evaluate(oPage, "window.readDriver()"), "aaa");
+      check("...carrying the host's own apply type, not a bare apply",
+        await evaluate(oPage, `window.driverLog.includes("apply-type:doReturnKey")`), true);
+      // back to the document the next case expects (this block interrupted its setup)
+      await evaluate(oPage, `window.setLines(["aaa","bbb","ccc"]); window.reports.length = 0`);
       check("o: a break at the END of the unmarked first line lands",
         await evaluate(oPage, `window.driver.insertParagraphAt(window.editor, 3)`), true);
       check("...with the content exactly one newline longer",
@@ -2375,6 +2395,26 @@ async function main() {
         await evaluate(adPage, `window.driver.reconcile(window.editor, "a\\uFFFCb\\nsecond")`), true);
       check("...and an edit in that document still lands",
         await evaluate(adPage, `window.driver.deleteRange(window.editor, 0, 1)`), true);
+      // `:q` HANDS THE FIELD BACK, AND IT HANDS IT BACK CLEAN. A field released with our buffer's
+      // placeholder written into it is abandoned, not released (live 2026-12-13: characters nobody
+      // could edit). The driver scrubs on the way out, through the host when the zone is alive.
+      await evaluate(adPage, `window.setLines(["a\\uFFFCb", "second"]); window.reports.length = 0`);
+      check("the driver scrubs the placeholder out of the document",
+        await evaluate(adPage, `JSON.stringify(window.driver.scrub(window.editor))`),
+        JSON.stringify({ ok: true, why: "scrubbed", live: true, removed: 1, len: 9 }));
+      check("...leaving the rest of the text", await evaluate(adPage, "window.modelText()"), "ab\nsecond\n");
+      check("...and :q is wired to it",
+        await evaluate(adPage, `typeof window.handle?.adapter?.driver?.scrub`), "function");
+      // A BREAK MUST NOT EAT A MENTION. Lark will not let a cell be edited in pieces, and `o` at the
+      // END of a line holding one loses the cell in the model while the view keeps the chip - which is
+      // what then leaves the widget unusable (live 2026-12-13). The verdict counts atoms across the
+      // break, and the repair refuses to rewrite a document that holds one.
+      await evaluate(adPage, `window.setLines(["test   test ", "second"]); window.reports.length = 0`);
+      const atomsBefore = await evaluate(adPage, `document.querySelectorAll("[data-meta-block-props]").length`);
+      await evaluate(adPage, `window.driver.insertParagraphAt(window.editor, 11)`);   // end of the mention line
+      check("a break at the end of a mention line never loses the mention",
+        await evaluate(adPage, `document.querySelectorAll("[data-meta-block-props]").length`), atomsBefore);
+      check("...and the rulers still agree afterwards", await evaluate(adPage, "window.map().agree"), true);
       // THE DOUBLED VIEW: the host left its replaced render in the root, so reading it returns the
       // whole document TWICE and every o/O refused with no-agreement (live 2026-12-13 02:44).
       const dPage = await openPage(chromePort, `http://127.0.0.1:${port}/larkmodel?doubled&clean`);

@@ -2509,3 +2509,51 @@ still has this element for a container.
 Pinned twice: on the shared fixture a live field reports `_isOurs()` and dropping the element makes it
 die; on the Lark fixture `driver.isLive()` is true, and after the host drops the zone (element still
 attached) it is false.
+
+**engine 0.7.3 / lark 0.17.10: `:q` scrubs, and a break may not eat a mention.**
+
+Edward, on the poisoned draft: "scrubbing the broken widget is a good idea. But I don't want a separate
+command. Could :q do it?" Then: "using `o` on the very last line breaks the whole widget; other lines are
+fine. `O` is always OK."
+
+- **`:q` scrubs on the way out.** Releasing a field with our buffer's placeholder in it is not releasing,
+  it is abandoning: the user is left with characters nobody can edit. `releaseField` calls
+  `driver.scrub(el)`, which removes U+FFFC and reports — through the host's `setText` when the zone is
+  alive, on the dead box itself when the host has already disposed it (and then it says `disposed`, so
+  nobody believes a repair happened). Removing the placeholder can cost a real mention its cell; that is
+  the price of a document that was already damaged, and the report carries `removed`.
+- **A break must not eat a mention.** `o` at the END of a line holding a mention lost the cell in the model
+  while the view kept the chip (`model "aaa\n*\n"` against `dom "aaa\n￼"`) — and that disagreement is what
+  leaves the widget unusable. The verdict now counts atoms across the break and refuses when the count
+  changes, and the mismatch repair refuses to `setText` over a document that holds one at all.
+
+Still open, and asking rather than guessing: `o` on the last line is reported failing while `O` never
+fails. `O` always breaks at a line START (always expressible); `o` on the last line breaks at the END of
+the document, which is the one position the host's clamp cannot express. That is the next shape to chase,
+and it is worth knowing whether the failing line held a mention or not.
+
+**0.17.11: `o` on the last line — the host needs its own APPLY TYPE.**
+
+Edward: "in my previous test I didn't test mention cell at all. I simply test 'aaa', then 'o'. Opening a
+new line on a single line text breaks the whole widget." and then, correctly: "The host definitely allows
+empty line at the end."
+
+My refusal was the wrong answer, and the cause was in our own write. The app's Return handler is
+`content.apply(changeset, {type:"doReturnKey"})` — the TYPE is part of the contract, not decoration: it is
+how the editor knows a line it did not have before is a paragraph break the user asked for, including the
+trailing line that `o` on the LAST line creates. We called `content.apply(cs)` bare, so the content landed
+and the host later judged its own model inconsistent and threw the composer away.
+
+`applyStructuralBreak` now applies with `{type:"doReturnKey"}` (falling back to a bare apply if this build
+rejects the option), the end-of-document refusal is gone, and the beacon reports `atEnd` so the two shapes
+are distinguishable in the field.
+
+The verdict also gained an atom-count claim this round: a break that loses a mention cell is a mismatch,
+and the mismatch repair refuses to `setText` over a document that holds one (a text repair destroys the
+cell).
+
+Pinned by `/larkmodel?lmkrnew&clean`: `o` at the end of a one-line draft returns true, the HOST's model
+grows the trailing marked line (`"aaa\n*\n"`), the buffer still reads one line, and the fixture records
+`apply-type:doReturnKey`.
+
+Test count 309 / 0.

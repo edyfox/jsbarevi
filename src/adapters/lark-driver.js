@@ -1164,6 +1164,17 @@ export const larkDriver = {
       }
       const table = markerTable(zone, raw);
       const before = table.visible;
+      // A BREAK AT THE VERY END OF THE DOCUMENT IS NOT EXPRESSIBLE - REFUSE IT, DO NOT DAMAGE THE FIELD.
+      //
+      // `o` on the last line (a one-line draft especially) asks for a break at the end of the document.
+      // The host's clamp caps a position at the last line's `len - 1`, so the range we build lands one
+      // cell short; our own verdict then sees "one newline, one more line" and says `ok`, and the host -
+      // whose model now holds a trailing line it did not build - throws the whole composer away
+      // (measured 2026-12-13: "o on a single line of text breaks the whole widget"). `O` never hits
+      // this: it always breaks at a line START.
+      //
+      // Refusing loses one gesture; writing it loses the field. The proper fix is to drive the host's
+      // own Return at this position, which is the next piece of work - not a shape guess.
       const want = before.slice(0, offset) + "\n" + before.slice(offset);
       // The same point in the HOST's coordinates, for the raw verdict (a marked line is one longer).
       const hostFrom = table.markers > 0 ? hostOffsetOf(table, offset) : offset;
@@ -1176,6 +1187,8 @@ export const larkDriver = {
       //
       // Going through `insertData` keeps the ONE property that matters: the same pipeline as every
       // other edit, so the host repaints what we wrote.
+      const beforeAtoms = (() => { try { return dom.atomicSpans(el).length; } catch { return 0; } })();
+      const atEnd = offset >= before.replace(/\n+$/, "").length;
       const made = applyStructuralBreak(zone, hostFrom, 0, lineAttrsAt(zone, hostFrom));
       if (!made.ok) { reportBreak({ fixed: "no-structural-api", offset, tried: made.tried }); return false; }
       const zoneNow = zoneOf(el);
@@ -1205,19 +1218,31 @@ export const larkDriver = {
       // and the fixture pinned the second. So the claim is about the PAIR, which is position-free:
       // the break must have produced a line the host marked, and it must not have dropped one the
       // source had (searched over both).
+      // AN ATOM MUST SURVIVE A BREAK. Lark refuses to let a mention cell be edited character by
+      // character, and a break at the very end of a line containing one loses the cell in the model
+      // while the view keeps the chip (live 2026-12-13: `model "aaa\n*\n"` against `dom "aaa\n￼"`).
+      // That disagreement is what then breaks the widget, so it is part of the verdict.
+      const atomCount = () => { try { return dom.atomicSpans(el).length; } catch { return 0; } };
+      const atomsKept = atomCount() === beforeAtoms;
       const at = hostLineIndex(tableNow, hostFrom);
       const pair = [tableNow && tableNow.rows[at], tableNow && tableNow.rows[at + 1]];
       const newMarked = pair.some((r) => !!(r && r.marker));
       const wantMarked = table.rows[hostLineIndex(table, hostFrom)]?.marker === true;
       const markerOk = wantMarked ? newMarked : true;   // a DROPPED marker is the defect; an ADDED one is the host's
-      if (after === want && grew && markerOk) {
-        reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60), newMarked, wantMarked });
+      if (after === want && grew && markerOk && atomsKept) {
+        reportBreak({ fixed: "ok", offset, via: made.via, refreshed: made.refreshed, ourLines: before.split("\n").length, expectedLen: want.length, now: after.slice(0, 60), newMarked, wantMarked, atEnd });
         return true;
       }
       // THE HOST PRODUCED A DIFFERENT DOCUMENT. Put the model back where it was, through the
       // model, before anything else touches this field - "content looks right" is not a verdict.
       let restored = false;
       try {
+        // A TEXT REPAIR OVER A MENTION DESTROYS THE MENTION (see `reseedModel`): the cell cannot be
+        // expressed as characters. Refuse to "repair" and leave the host's own document alone.
+        if (beforeAtoms > 0) {
+          reportBreak({ fixed: "mismatch-atoms", offset, atoms: beforeAtoms, ourLines: before.split("\n").length });
+          return false;
+        }
         if (typeof zoneNow?.host?.setText === "function") { zoneNow.host.setText(before); }
         const check = modelTextOf(zoneOf(el) || zoneNow) || null;
         restored = check !== null && markerTable(zoneOf(el) || zoneNow, check).visible === before;
@@ -1225,7 +1250,7 @@ export const larkDriver = {
       reportBreak({ fixed: restored ? "mismatch-restored" : "mismatch", offset, ourLines: before.split("\n").length, expectedLen: want.length, now: String(after).slice(0, 60),
         // WHY it failed, not just that it did: content, line count and the new line's marker are
         // three independent claims, and "mismatch" alone cost a night of guessing (2026-12-12).
-        sameText: after === want, grew, linesWas: table.rows.length, linesNow, newMarked, wantMarked, markerOk, rawNow: String(rawNow || "").slice(0, 40) });
+        sameText: after === want, grew, linesWas: table.rows.length, linesNow, newMarked, wantMarked, markerOk, atomsKept, rawNow: String(rawNow || "").slice(0, 40) });
       return false;
     }
     const snapshot = () => dom.getFlatText(el);
@@ -1294,6 +1319,53 @@ export const larkDriver = {
       if (root === el || (root.contains && root.contains(el)) || (el.contains && el.contains(root))) return true;
     }
     return false;
+  },
+
+  /**
+   * SCRUB THE FIELD ON THE WAY OUT.
+   *
+   * `:q` means "hand this field back to the host" - and a field handed back with our buffer's
+   * placeholder written into it is not handed back, it is abandoned. A `￼` in the document can only
+   * come from a build that wrote it (2026-12-13), it is not something a person types, so `:q` takes it
+   * out before letting go.
+   *
+   * Two cases, and they are not the same:
+   *
+   *   - the ZONE IS ALIVE: rewrite the document through the host's own `setText`, which is the only
+   *     writer that leaves the host consistent. A real @mention becomes a space this way; that is the
+   *     cost of a field that was already damaged, and it is stated in the report.
+   *   - the ZONE IS GONE (the host disposed the composer): there is no host document to fix and writing
+   *     into a discarded tree is exactly what this driver refuses everywhere else. The dead box is left
+   *     untouched and the report says so, so nobody believes a repair happened.
+   */
+  scrub(el) {
+    const report = (detail) => {
+      try { globalThis.__jsbareviReport?.("lark-scrub", JSON.stringify(detail).slice(0, 300)); } catch { /* ignore */ }
+      return detail;
+    };
+    if (!el) return report({ ok: false, why: "no-element" });
+    const zone = modelOn() ? zoneOf(el) : null;
+    const live = this.isLive(el);
+    let text = null;
+    try { text = zone && modelOn() ? readText(el) : dom.getFlatText(el, ATOM_VIEW); } catch { text = null; }
+    if (text === null) return report({ ok: false, why: "no-text", live });
+    const before = String(text);
+    const cleaned = before.split(ATOM_CHAR).join("");
+    if (cleaned === before) return report({ ok: true, why: "nothing-to-scrub", live, removed: 0, len: before.length });
+    const removed = before.length - cleaned.length;
+    if (!zone || !live) {
+      // No host document to fix: clean the DEAD BOX itself so the user is not left staring at garbage,
+      // and say plainly that this was a DOM write with no host behind it.
+      try { el.textContent = cleaned; } catch { return report({ ok: false, why: "dead-write-threw", live, removed }); }
+      return report({ ok: false, why: "disposed", live: false, removed, len: cleaned.length });
+    }
+    try {
+      zone.host.setText(cleaned);
+      const after = readText(el);
+      return report({ ok: after === cleaned, why: after === cleaned ? "scrubbed" : "setText-mismatch", live, removed, len: cleaned.length });
+    } catch (err) {
+      return report({ ok: false, why: "setText-threw", live, removed, message: String((err && err.message) || err).slice(0, 80) });
+    }
   },
 
   // --- geometry -----------------------------------------------------------
@@ -1467,7 +1539,14 @@ function applyStructuralBreak(zone, hostOffset, hostLen, attrs) {
       // its renderer treats marked and unmarked lines differently (`_getLineWrappers`).
       if (typeof cs.insertLineMarker === "function") cs.insertLineMarker(attrs || {});
       const content = zone.host.getContentState();
-      content.apply(cs);
+      // THE HOST'S OWN APPLY TYPE. The app's Return handler is
+      //   content.apply(changeset, {type:"doReturnKey"})
+      // (read out of the shipped code 2026-12-11, recorded in `structuralCandidates`) and the type is
+      // part of the contract, not decoration: it is how the editor knows a line it did not have before
+      // is a paragraph break the user asked for, including the trailing line that `o` on the LAST line
+      // creates. Without it the content lands and the host later decides the model is inconsistent and
+      // throws the composer away (measured 2026-12-13: "o on a single line breaks the whole widget").
+      try { content.apply(cs, { type: "doReturnKey" }); } catch { content.apply(cs); }
       let refreshed = false;
       try {
         const point = zone.state.offsetToPoint(hostOffset);
