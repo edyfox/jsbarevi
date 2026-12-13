@@ -3,7 +3,11 @@
 Everything below is the exact text for the store form. The build artifact is
 `dist/jbarevi-<version>.zip` (from `npm run build:ext`).
 
-> **Status: PUBLISHED — 0.6.1 is live (2026-11-24).**
+> **Status: `0.9.0` uploaded 2026-12-13, in Store review. The live package is `0.7.1+db93e83`
+> (verified 2026-12-13 by `npm run store:version`); this header said 0.6.1 for weeks after 0.7.0
+> replaced it, which is the trap the release row and the watcher exist to prevent.**
+>
+> **0.6.1 was PUBLISHED 2026-11-24 and is KNOWN BROKEN — never quote it as the current build.**
 > <https://chromewebstore.google.com/detail/jsbarevi-%E2%80%94-vi-keys-in-any/kjkagomcgiagbieohmbapadgjojcpmea>
 > (item id `kjkagomcgiagbieohmbapadgjojcpmea`). The package in this repo is **0.6.1**: the 0.6.0
 > native-selection behaviour (charwise `v` borrows the browser's own selection, `V` simulates it,
