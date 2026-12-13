@@ -1,6 +1,6 @@
 {
   "name": "jsbarevi",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "A deliberately barebones vi for browser text fields",
   "type": "module",
   "license": "MIT",
@@ -50,6 +50,6 @@
   ],
   "harnesses": {
     "extension": "0.8.9",
-    "lark": "0.17.11"
+    "lark": "0.17.12"
   }
 }

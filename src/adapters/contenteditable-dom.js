@@ -572,10 +572,17 @@ export function insertWithBreaks(el, offset, text) {
  */
 export function atomicSpans(el) {
   const spans = [];
+  // THE HOST'S EMPTY-STATE HINT IS NOT AN ATOM. When a composer is emptied, Lark renders its hint
+  // through a node that is not editable either - and counting that as an "indivisible thing" made an
+  // empty field read as a single U+FFFC, which then looked like our own placeholder damage (measured
+  // 2026-12-13: `dG` on "aaa" left `actual:"￼"` and every later edit refused). The hint's text is the
+  // container's own `data-placeholder` value, so that is the test.
+  const hint = (() => { try { return el.getAttribute && el.getAttribute("data-placeholder"); } catch { return null; } })();
   // `[data-meta-block-props]` is how editor-kit marks an @mention cell in the DOM (read from
   // `main-window.asar` 2026-12-12: `s.setAttribute("data-meta-block-props", "mentionBlock")`), and
   // the host refuses to let that cell be edited character by character.
   for (const node of el.querySelectorAll(ATOM_SELECTOR)) {
+    if (hint && (node.textContent || "").trim() === hint.trim()) continue;
     const start = flatOffsetAt(el, node.parentNode, childIdx(node));
     spans.push({ start, end: start + countChars(node), node });
   }

@@ -1187,7 +1187,7 @@ export const larkDriver = {
       //
       // Going through `insertData` keeps the ONE property that matters: the same pipeline as every
       // other edit, so the host repaints what we wrote.
-      const beforeAtoms = (() => { try { return dom.atomicSpans(el).length; } catch { return 0; } })();
+      const beforeAtoms = (() => { try { return el.querySelectorAll("[data-meta-block-props], [data-mention]").length; } catch { return 0; } })();
       const atEnd = offset >= before.replace(/\n+$/, "").length;
       const made = applyStructuralBreak(zone, hostFrom, 0, lineAttrsAt(zone, hostFrom));
       if (!made.ok) { reportBreak({ fixed: "no-structural-api", offset, tried: made.tried }); return false; }
@@ -1222,7 +1222,10 @@ export const larkDriver = {
       // character, and a break at the very end of a line containing one loses the cell in the model
       // while the view keeps the chip (live 2026-12-13: `model "aaa\n*\n"` against `dom "aaa\n￼"`).
       // That disagreement is what then breaks the widget, so it is part of the verdict.
-      const atomCount = () => { try { return dom.atomicSpans(el).length; } catch { return 0; } };
+      // COUNT THE MENTIONS, not every indivisible node: the composer's own empty-state hint is not
+      // editable either, and counting it made a correct break look like a lost mention (live
+      // 2026-12-13: `o` at the end refused with atomsKept:false on a draft with no mention in it).
+      const atomCount = () => { try { return el.querySelectorAll("[data-meta-block-props], [data-mention]").length; } catch { return 0; } };
       const atomsKept = atomCount() === beforeAtoms;
       const at = hostLineIndex(tableNow, hostFrom);
       const pair = [tableNow && tableNow.rows[at], tableNow && tableNow.rows[at + 1]];

@@ -2557,3 +2557,27 @@ grows the trailing marked line (`"aaa\n*\n"`), the buffer still reads one line, 
 `apply-type:doReturnKey`.
 
 Test count 309 / 0.
+
+**engine 0.7.4 / lark 0.17.12: the empty-state hint is not an atom (and `:q` works).**
+
+Edward: "Even `0d$` wedges the widget. But the good news is, `:q` works." Two threads in one line.
+
+- **The hint was being counted as an atom.** When a composer is emptied, Lark renders its hint through a
+  node that is not editable either - and our atom detection took that for an @mention cell, so the field
+  read as a single `U+FFFC` (`dG` on "aaa" left `actual:"￼"`). That manufactured the very ￼ we have been
+  chasing, and it then made the rulers disagree and every later edit refuse. `atomicSpans` now skips a
+  candidate whose text IS the container's `data-placeholder` value - the hint's own text is the test.
+- **The break verdict counts MENTIONS, not every indivisible node** (`[data-meta-block-props],
+  [data-mention]`). Counting the hint made a correct `o` at the end report `atomsKept:false` on a draft
+  with no mention in it, so the gesture refused itself.
+- **`harness-sweep`** is reported whenever a handle is released because its field left the document, with
+  the number still live and what has focus: a replacement is the shape that used to leave a ghost, and
+  "did the harness notice in time" is the only thing worth knowing about it.
+
+Still open and honest: `o` at the end of the last line, `dG` and `0d$` all END AT THE DOCUMENT END, and
+the host still disposes the composer for some of them. `o` no longer wedges it - it is refused when the
+verdict cannot confirm the result - and `:q` now hands a damaged field back clean. The next step is to
+read the harness-sweep/lark-focus pair after one `dG` and see whether Lark built a replacement that never
+received focus.
+
+Test count 309 / 0.

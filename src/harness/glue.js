@@ -313,6 +313,11 @@ export function installHarness(env = {}) {
     active.delete(el);
     // Where the vi cursor was, before the engine that knows it is destroyed.
     const at = handle?.engine?.cursor ?? null;
+    // HAND IT BACK CLEAN. `:q` releases the field, and a field released with the buffer's placeholder
+    // written into it is abandoned, not released - the user is left with characters nobody can edit
+    // (live 2026-12-13). The driver scrubs it: through the host when the zone is alive, on the dead box
+    // itself when the host has already disposed it, and it reports which.
+    try { handle?.adapter?.driver?.scrub?.(el); } catch { /* a failed scrub must not trap the field */ }
     try { handle.destroy(); } catch { /* the host may have torn the node down */ }
     el.removeAttribute("data-jsbarevi-active");
     el.removeAttribute("data-jsbarevi-mode");
@@ -375,6 +380,15 @@ export function installHarness(env = {}) {
       active.delete(el);
       try { el.removeAttribute("data-jsbarevi-active"); } catch { /* detached */ }
       trace(`${nameOf(el)} left the document — released`);
+      // One line in the beacon: a replacement is the shape that used to leave a ghost widget behind,
+      // and "did the harness notice in time" is the only thing worth knowing about it.
+      try {
+        globalThis.__jsbareviReport?.("harness-sweep", JSON.stringify({
+          released: String(nameOf(el)).slice(0, 60),
+          live: active.size,
+          focused: (() => { try { return nameOf(document.activeElement); } catch { return "-"; } })(),
+        }).slice(0, 240));
+      } catch { /* diagnostics never break the release */ }
     }
   }
 
