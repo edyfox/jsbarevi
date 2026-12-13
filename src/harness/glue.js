@@ -360,6 +360,24 @@ export function installHarness(env = {}) {
   // from the extension, so the extension passes no hook at all.
   try { env.publish?.({ attach, hostDriverFor }); } catch { /* diagnostics never break attaching */ }
 
+  /**
+   * Drop the handles whose field has LEFT THE DOCUMENT.
+   *
+   * A host that replaces its composer (Lark throws the widget away when the input is cleared) leaves
+   * us holding a node nobody renders: our badge stays, our hooks write into a dead tree, and the new
+   * composer competes with the ghost. Sweeping on every focusin costs one `isConnected` per live
+   * field and is enough, because a replacement always ends with focus going into the new one.
+   */
+  function sweepDetached() {
+    for (const [el, handle] of active) {
+      if (el.isConnected) continue;
+      try { handle.destroy(); } catch { /* the host may be mid-teardown */ }
+      active.delete(el);
+      try { el.removeAttribute("data-jsbarevi-active"); } catch { /* detached */ }
+      trace(`${nameOf(el)} left the document — released`);
+    }
+  }
+
   /** One field, one adapter, one UI. Attaching twice would mean two engines. */
   function attachField(el) {
     if (active.has(el) || quitFields.has(el) || !isEligible(el) || !document.body) return null;
@@ -471,6 +489,7 @@ export function installHarness(env = {}) {
   function onKeydownClaim(e) {
     const el = e.composedPath?.()[0] ?? e.target;
     if (active.has(el)) return;
+    sweepDetached();
     if (!isEligible(el)) {
       // A key landing in an editable we do not own is worth a line: it is what a host
       // re-render looks like from here, and it explains a swallowed keystroke.

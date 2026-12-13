@@ -2717,6 +2717,30 @@ async function main() {
         await evaluate(aPage, "window.handle.engine.mode"), "NORMAL");
       try { aPage.close(); } catch { /* ignore */ }
     }
+    {
+      // A FIELD THE HOST THROWS AWAY IS NO LONGER OURS.
+      //
+      // Lark replaces the whole composer element when the input is cleared. A detached node still
+      // reports `isContentEditable`, so the old condition never fired: our hooks kept answering on a
+      // dead tree and the host grew a second widget beside the ghost (measured 2026-12-13). The test
+      // is `isConnected`, checked before anything else in both entry points.
+      const gPage = await openPage(chromePort, `http://127.0.0.1:${port}/ce`);
+      await waitFor(gPage, "!!window.ready", 10000);
+      await evaluate(gPage, `document.getElementById("editor").focus()`);
+      await sleep(120);
+      check("a field is live to begin with", await evaluate(gPage, "window.handle.adapter._isOurs()"), true);
+      await evaluate(gPage, `(() => {
+        const el = document.getElementById("editor");
+        el.remove();
+        document.dispatchEvent(new Event("selectionchange"));
+        return true;
+      })()`);
+      await sleep(120);
+      check("...and lets go the moment the host removes it",
+        await evaluate(gPage, "window.handle.adapter._destroyed === true"), true);
+      check("...so its own liveness test now says no", await evaluate(gPage, "window.handle.adapter._isOurs()"), false);
+      try { gPage.close(); } catch { /* ignore */ }
+    }
 
   } finally {
     try { page?.close(); } catch { /* ignore */ }

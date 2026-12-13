@@ -2460,3 +2460,32 @@ So the rule from 0.17.6 survives - a buffer character may never become a write -
 damaged draft uneditable. The corrupted characters still have to be removed by hand: that is text now.
 
 Test count 295 / 0.
+
+**engine 0.7.1 / lark 0.17.8: when the host throws the composer away, let go of it.**
+
+Edward: "clearing the edit window still damages the whole widget. Lark creates a new one." and then
+"sometimes 'the editor refused to edit', then duplicate a new widget."
+
+That is the duplicated-edit-box failure this codebase has known about for a while, finally reached in the
+composer people use all day: Lark REPLACES the composer element when the input is cleared (and around
+some refusals). Our adapter stayed alive on the discarded node, because the only test it had was
+`isContentEditable` - which a DETACHED node still reports. So the badge stayed on the ghost, our key and
+selection hooks kept answering for a tree nobody renders, and the host then grew a second widget beside
+the one we were still driving.
+
+Two rules, one at each layer:
+
+- **the adapter lets go when its element leaves the document** (`_isOurs()`: `isContentEditable &&
+  isConnected`), checked before anything else in `_onSelectionChange` and `_onKeydown`. A hook that keeps
+  answering on a dead node is half of the duplicate;
+- **the harness sweeps its handles on every attach** (`sweepDetached()`): any field no longer in the
+  document is destroyed and dropped from `active`, so the new composer is attached cleanly by the normal
+  focusin path instead of competing with a ghost.
+
+Deliberately NOT done: guessing the host's teardown from timers or mutation observers. A replacement
+always ends with focus going into the new element, and that is the signal we already have.
+
+Pinned on the shared fixture: a live field reports `_isOurs()`, removing it and firing the selection
+event destroys the adapter, and `_isOurs()` then says no.
+
+Test count 298 / 0.

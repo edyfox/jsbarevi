@@ -436,8 +436,18 @@ export class ContenteditableAdapter {
     };
   }
 
+  /**
+   * Is the field still ours? A host can REPLACE the composer element instead of reusing it - Lark
+   * throws the whole widget away when the input is cleared - and every later hook of ours would then
+   * be writing into a tree nobody renders. `isConnected` is what notices; `isContentEditable` alone
+   * does not, because a detached node still reports its attribute (measured 2026-12-13).
+   */
+  _isOurs() {
+    return !!(this.el && this.el.isContentEditable && this.el.isConnected);
+  }
+
   _onSelectionChange() {
-    if (!this.el.isContentEditable) {
+    if (!this._isOurs()) {
       // Let go completely: `onQuit` is the host's release (it removes our UI and marker);
       // a bare destroy would leave an orphaned badge behind.
       if (this.onQuit) this.onQuit();
@@ -853,6 +863,10 @@ export class ContenteditableAdapter {
   // -------------------------------------------------------------------------
 
   _onKeydown(e) {
+    // A key aimed at a composer the host has already thrown away is not ours to consume - and a hook
+    // that keeps answering on a dead node is half of the "duplicate widget" failure the host then
+    // produces (measured 2026-12-13).
+    if (!this._isOurs()) { if (this.onQuit) this.onQuit(); else this.destroy(); return; }
     // An Escape is an Escape even when it lands somewhere else: another extension blurs the
     // field on Escape first, so by the time the key arrives the target is <body> — and a
     // handler that checks the target before noting the key leaves `_returnMode` set to
