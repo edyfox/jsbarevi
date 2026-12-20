@@ -594,6 +594,54 @@ console.log("\n\x1b[1mreplace mode: R\x1b[0m");
   eq("one u puts the original line back", e.hostText, "abcdef");
 }
 {
+  // Typing a character equal to the one it overwrites must stay aligned: a prefix-based
+  // diff cannot tell whether " " went before or after an existing space, resetting the
+  // replace run off by one. Reproduced with "THIS IS A TEST." -> "this is a test." (2026-12-21).
+  const hostType = (e, ch) => {
+    const v = e.hostText;
+    const c = Math.min(e.cursor, v.length);
+    e.applyHostEdit(v.slice(0, c) + ch + v.slice(c), c + ch.length);
+  };
+  const hostBackspace = (e) => {
+    const v = e.hostText;
+    const c = Math.min(e.cursor, v.length);
+    if (c === 0) return;
+    e.applyHostEdit(v.slice(0, c - 1) + v.slice(c), c - 1);
+  };
+  const e = mk("THIS IS A TEST.\n");
+  e.feed("R");
+  for (const ch of "this is a test.") hostType(e, ch);
+  eq("R stays aligned when a typed char equals the overwritten char (spaces/letters)", e.hostText, "this is a test.");
+  eq("...and the caret follows the full typed run", e.cursor, 15);
+  e.feed("Esc");
+  eq("...as one undo step", e.undoStack.length, 1);
+  e.feed("u");
+  eq("undo restores the original sentence", e.hostText, "THIS IS A TEST.");
+
+  const b = mk("THIS IS A TEST.\n");
+  b.feed("R");
+  for (const ch of "this is a test.") hostType(b, ch);
+  for (let i = 0; i < 15; i++) hostBackspace(b);
+  eq("Backspace all the way to the start restores the original", b.hostText, "THIS IS A TEST.");
+  eq("...and the caret returns to the start", b.cursor, 0);
+  b.feed("Esc");
+}
+
+{
+  // Multibyte characters must consume one snapshot character each, not one per byte.
+  const hostType = (e, ch) => {
+    const v = e.hostText;
+    const c = Math.min(e.cursor, v.length);
+    e.applyHostEdit(v.slice(0, c) + ch + v.slice(c), c + ch.length);
+  };
+  const e = mk("hello world\n");
+  e.feed("R");
+  hostType(e, "é");
+  hostType(e, "中");
+  eq("multibyte chars overwrite one snapshot char each", e.hostText, "é中llo world");
+}
+
+{
   // past the end of the line R appends instead of eating the next line
   const e = mk("ab\ncd\n");
   e.feed("R");

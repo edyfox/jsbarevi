@@ -148,15 +148,31 @@ export class Engine {
       return;
     }
     // the edit must continue (or shorten) the typed run; anything else - a click
-    // elsewhere, IME, a paste - ends replace tracking and takes the host's text
-    let prefix = 0;
-    while (prefix < prev.length && prefix < hostText.length && prev[prefix] === hostText[prefix]) prefix++;
+    // elsewhere, IME, a paste - ends replace tracking and takes the host's text.
+    // Use the host caret, not a common-prefix length, to locate the edit: a typed
+    // character equal to the one it overwrites (space over space, 't' over 'T' after)
+    // makes a prefix diff pick the wrong insertion point.
+    const cursor = Math.min(hostCursor, hostText.length);
     const typedEnd = session.at + session.typed.length;
-    if (grown > 0 && prefix >= session.at && prefix <= typedEnd) {
-      session.typed += hostText.slice(prefix, prefix + grown);
-    } else if (grown < 0 && prefix + (-grown) >= session.at && prefix + (-grown) <= typedEnd) {
-      session.typed = session.typed.slice(0, session.typed.length + grown);
+    let continues = false;
+    if (grown > 0) {
+      const start = cursor - grown;
+      if (start >= 0 && start === typedEnd
+        && hostText.slice(0, start) === prev.slice(0, start)
+        && hostText.slice(cursor) === prev.slice(start)) {
+        session.typed += hostText.slice(start, cursor);
+        continues = true;
+      }
     } else {
+      const end = cursor - grown;
+      if (end === typedEnd && cursor >= session.at && cursor <= prev.length && end <= prev.length
+        && hostText.slice(0, cursor) === prev.slice(0, cursor)
+        && hostText.slice(cursor) === prev.slice(end)) {
+        session.typed = session.typed.slice(0, cursor - session.at);
+        continues = true;
+      }
+    }
+    if (!continues) {
       // an edit that did not extend the typed run (a click elsewhere, IME, paste):
       // adopt it, then continue replacing from where the cursor now is
       this.setText(hostText, hostCursor);
@@ -2236,10 +2252,19 @@ export class Engine {
     const session = this.replaceSession;
     if (!session) return 0;
     const snap = session.snap;
+    // One typed character overwrites one snapshot character. Advance over each
+    // character's own UTF-16 width (a surrogate pair is two units) instead of one
+    // unit per loop step, so multibyte/emoji text stays aligned.
     let consumed = 0;
-    while (consumed < session.typed.length
-      && session.at + consumed < snap.length
-      && snap[session.at + consumed] !== "\n") consumed++;
+    let typedAt = 0;
+    while (typedAt < session.typed.length && session.at + consumed < snap.length) {
+      if (snap[session.at + consumed] === "\n") break;
+      const typedCp = session.typed.codePointAt(typedAt);
+      const snapCp = snap.codePointAt(session.at + consumed);
+      if (typedCp === undefined || snapCp === undefined) break;
+      consumed += snapCp > 0xffff ? 2 : 1;
+      typedAt += typedCp > 0xffff ? 2 : 1;
+    }
     return consumed;
   }
 
