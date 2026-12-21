@@ -12,6 +12,7 @@
 // Skipped when ~/workspace/pytextfilter is not present.
 
 import { request } from "node:http";
+import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -82,7 +83,23 @@ config = {
   return { child, dir, port };
 }
 
-const p1 = 34000 + Math.floor(Math.random() * 400);
+// Pick the three ports BELOW Linux's ephemeral range (32768-60999): a port in that range can
+// be held by any outgoing connection on the machine, which is how the 1.0.0 release gate failed
+// twice on "Address already in use" while a browser was open.
+const portFree = (port) => new Promise((resolve) => {
+  const s = createServer();
+  s.once("error", () => resolve(false));
+  s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+});
+async function pickBasePort() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const base = 15000 + Math.floor(Math.random() * 9000);
+    const free = await Promise.all([base, base + 500, base + 1000].map(portFree));
+    if (free.every(Boolean)) return base;
+  }
+  throw new Error("could not find three free ports for pyTextFilter");
+}
+const p1 = await pickBasePort();
 const p2 = p1 + 500;
 const p3 = p1 + 1000;
 
