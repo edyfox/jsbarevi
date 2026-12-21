@@ -6,8 +6,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Engine, Mode } from "../../src/engine/engine.js";
+import { Engine, Mode, initVimCore } from "../../src/engine/engine.js";
 import { fromField } from "../../src/engine/buffer.js";
+
+await initVimCore();
 
 const TOKENS = {
   "<Esc>": "Esc", "<CR>": "CR", "<Tab>": "Tab", "<BS>": "BS",

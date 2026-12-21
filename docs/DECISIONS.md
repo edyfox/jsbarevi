@@ -2601,3 +2601,52 @@ character that has no content behind it.**
 
 Pinned by `/larkmodel?padempty&clean`: an empty field padded with a non-editable wrapper reads as `""` and
 the rulers agree.
+
+
+## One engine: a Rust core shared by jsbarevi and OpenCode (2026-12-21)
+
+**Decision.** The engine is the Rust crate `crates/vim-core` in this repo, compiled to wasm
+(`crates/vim-core-wasm`) for jsbarevi and used directly by OpenCode's composer Vim layer.
+`src/engine/engine.js` is a thin JS facade over the wasm engine (UTF-16 <-> UTF-8 offset
+conversion, host callbacks, host-facing `:e`/`:w`/`:q`/`:version`/`:file` ex hook); the old
+JS engine implementation (`ex.js`, `registers.js`, `cursor.js`'s role in the engine) is
+retired. `src/engine/buffer.js` stays as the adapters' host-mapping helper.
+
+**Why.** Two engines drifted (the replace-mode caret fix landed twice, in JS and Rust).
+One crate means one set of semantics, one conformance suite and one place to review
+changes. The crate is MIT and lives in this repository so the open-source project is
+self-contained; OpenCode's personal branch references it with a sibling path dependency
+(`../../../jsbarevi/crates/vim-core`).
+
+**How offsets cross the boundary.** jsbarevi's adapters use UTF-16 code-unit offsets; the
+engine works in UTF-8 bytes. `crates/vim-core-wasm` converts at every entry/exit and in both
+directions for `metrics`/`hscroll` callbacks; shared conformance fixtures pin multibyte
+cursors and replace-mode edits.
+
+**Shared conformance fixtures.** `crates/vim-core/conformance/*.json` are run by both the
+Rust conformance test (`cargo test -p vim-core`) and the JS/wasm harness
+(`test/run-engine-tests.mjs`); they include the replace-mode cases `THIS IS A TEST.` ->
+`R` -> `this is a test.`, 15 Backspaces restore at caret 0, and multibyte replacement.
+No replace-mode semantics changed in this migration; oracle disagreements stay parked for
+the replace-mode decision pass.
+
+**Host CSP matrix (measured 2026-12-21, Chrome 143 for Testing probe).**
+`WebAssembly.instantiate`/`WebAssembly.Module` need `'wasm-unsafe-eval'` or `'unsafe-eval'`
+in `script-src`.
+- Chrome MV3 extension content script: allowed with manifest
+  `content_security_policy.extension_pages: "script-src 'self' 'wasm-unsafe-eval'; ..."`;
+  the extension e2e suite (83 assertions) passes with the embedded wasm module.
+- OpenCode web: allowed (`packages/cli/src/services/web-ui.ts` CSP includes
+  `'wasm-unsafe-eval'`); the PWA Playwright Vim suite passes.
+- Cursor workbench: allowed (`script-src 'self' 'unsafe-eval' blob:`).
+- Claude Code webview: **blocked** (`script-src 'nonce-{{NONCE}}'` has no wasm token).
+- Codex webview: **blocked** (`script-src <cspSource>` has no wasm token).
+- Lark: **expected blocked** (its page CSP refuses `new Function`, so no `'unsafe-eval'`;
+  no wasm-unsafe-eval evidence and no `.wasm` shipped in its asar). Live probe needs a
+  patched payload under sudo; not yet measured on-device.
+
+Blocked page-world hosts need a decision before their payloads are repointed: the
+per-host patch tools can amend the host CSP with the single narrow `'wasm-unsafe-eval'`
+token where the host template is patchable (Claude/Codex webviews), or a generated
+non-wasm fallback from the same crate would be needed for hosts whose CSP cannot be
+amended. The old JS engine is not silently kept as a second implementation.

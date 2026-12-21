@@ -8,7 +8,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Engine } from "../src/engine/engine.js";
+import { Engine, initVimCore } from "../src/engine/engine.js";
+
+await initVimCore();
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const rows = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/target-surface.json"), "utf8"));

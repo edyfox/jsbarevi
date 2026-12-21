@@ -15,6 +15,7 @@
 // would have got on its own.
 
 import { attach } from "../entry.js";
+import { initVimCore } from "../engine/engine.js";
 import { pageTheme, refreshTheme } from "../adapters/theme.js";
 
 // The defaults and the way settings are READ are the harness's business (`env`). What is shared
@@ -60,6 +61,13 @@ export function installHarness(env = {}) {
   const settingsReady = Promise.resolve()
     .then(() => (typeof env.loadSettings === "function" ? env.loadSettings() : null))
     .then((s) => { if (s) settings = { ...settings, ...s }; });
+  // The engine is wasm now: attach and key claiming wait for both settings and
+  // the module initialisation (a key that arrives first is handed over once ready).
+  const engineReady = initVimCore().catch((err) => {
+    try { console.error("[jsbarevi] engine wasm failed to initialize:", err); } catch { /* no console */ }
+    throw err;
+  });
+  const ready = Promise.all([settingsReady, engineReady]);
 
   function __removed_loadSettings() {
     const local = globalThis.chrome?.storage?.local;
@@ -452,7 +460,7 @@ export function installHarness(env = {}) {
     // shadow roots.
     const el = e.composedPath?.()[0] ?? e.target;
     if (!isTextField(el)) return;
-    settingsReady.then(() => {
+    ready.then(() => {
       if (shouldAttach()) attachField(el);
     });
   }
@@ -476,7 +484,7 @@ export function installHarness(env = {}) {
   // ---------------------------------------------------------------------------
 
   env.onSettingsChanged?.(() => {
-    settingsReady.then(() => (typeof env.loadSettings === "function" ? env.loadSettings() : null)).then((next) => {
+    ready.then(() => (typeof env.loadSettings === "function" ? env.loadSettings() : null)).then((next) => {
       if (next) settings = { ...settings, ...next };
       if (!shouldAttach()) detachAll();
     });
@@ -510,7 +518,7 @@ export function installHarness(env = {}) {
       if (el && el.isContentEditable) trace(`key ignored in ${nameOf(el)}: not eligible (mode ${el.getAttribute("contenteditable")})`);
       return;
     }
-    settingsReady.then(() => {
+    ready.then(() => {
       if (!shouldAttach() || active.has(el)) return;
       const handle = attachField(el);
       if (handle) {
@@ -600,7 +608,7 @@ export function installHarness(env = {}) {
     return el;
   }
 
-  settingsReady.then(() => {
+  ready.then(() => {
     if (!shouldAttach()) return;
     const el = deepActiveElement();
     if (el && isTextField(el)) attachField(el);
@@ -626,6 +634,7 @@ export function installHarness(env = {}) {
     textField: isTextField,
     attachedCount: () => active.size,
     settings: () => settings,
+    ready: () => ready,
     attach: (el) => attachField(el),
     detachAll,
     // The palette follows the page, and a host that re-themes without touching <html> or

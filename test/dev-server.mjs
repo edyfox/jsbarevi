@@ -50,7 +50,7 @@ try {
   const pkgVersion = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
   eq("the served semver is package.json's, not a source literal", servedVersion, pkgVersion);
   const engine = await fetch(`http://127.0.0.1:${port}/src/engine/engine.js`);
-  eq("the engine is served too", (await engine.text()).includes("case \"gj\": case \"gk\""), true);
+  eq("the engine is served too", (await engine.text()).includes("initVimCore"), true);
 } finally {
   server.kill("SIGKILL");
 }

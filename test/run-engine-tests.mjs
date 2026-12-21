@@ -47,9 +47,16 @@ function runCase(c) {
 }
 
 function main() {
+  const conformanceDir = path.join(ROOT, "crates/vim-core/conformance");
+  const conformanceFiles = fs.existsSync(conformanceDir)
+    ? fs.readdirSync(conformanceDir).filter((f) => f.endsWith(".json")).sort().map((f) => path.join(conformanceDir, f))
+    : [];
   const files = process.argv.slice(2).length
     ? process.argv.slice(2)
-    : fs.readdirSync(path.join(ROOT, "oracle/cases")).filter((f) => f.endsWith(".json")).map((f) => path.join(ROOT, "oracle/cases", f));
+    : [
+        ...fs.readdirSync(path.join(ROOT, "oracle/cases")).filter((f) => f.endsWith(".json")).sort().map((f) => path.join(ROOT, "oracle/cases", f)),
+        ...conformanceFiles,
+      ];
 
   let pass = 0;
   let fail = 0;

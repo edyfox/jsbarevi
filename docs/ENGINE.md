@@ -973,3 +973,16 @@ Three details that made the difference between "roughly right" and right:
   `scrollLeft` and left a couple of pixels of overhang. The rect is now shifted by the
   delta the field actually scrolled (read back after the assignment, so clamping at the
   ends is handled).
+
+## One Rust engine shared with OpenCode (2026-12-21)
+
+The engine is now the Rust crate `crates/vim-core` (pure, no DOM/host deps) shared with
+OpenCode's composer Vim layer; `crates/vim-core-wasm` is the wasm-bindgen adapter and
+`src/engine/engine.js` is the JS facade over it. Build the wasm with `npm run build:wasm`
+(the generated glue + embedded base64 module live in `src/engine/wasm/`, stamped against the
+crate source hash and checked by `npm run check:wasm`). The JS engine implementation in
+`src/engine/ex.js` / `registers.js` is gone; `src/engine/buffer.js` remains the adapters'
+host-offset mapping helper. Shared conformance fixtures live in `crates/vim-core/conformance/`
+and are run by both `cargo test -p vim-core` and `node test/run-engine-tests.mjs`.
+See `docs/DECISIONS.md` for the host CSP matrix and the open fallback decision for hosts
+whose page CSP forbids WebAssembly.

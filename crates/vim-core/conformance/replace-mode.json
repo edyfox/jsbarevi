@@ -1,0 +1,75 @@
+{
+  "about": "Shared conformance fixtures for the canonical engine. Both the Rust conformance runner (crates/vim-core/tests/conformance.rs) and the JS/wasm harness (test/run-engine-tests.mjs) run this exact file. Replace-mode cases pin the 2026-12-21 behaviour (caret-tracked host edits, 15 Backspaces restore at caret 0, multibyte consumption/cursors) without changing replace semantics.",
+  "cases": [
+    {
+      "name": "replace: THIS IS A TEST. stays aligned when typed chars equal overwritten chars",
+      "input": "THIS IS A TEST.\n",
+      "keys": "Rthis is a test.<Esc>",
+      "expect": {
+        "text": "this is a test.\n",
+        "line": 1,
+        "col": 15
+      }
+    },
+    {
+      "name": "replace: undo after the sentence restores the original",
+      "input": "THIS IS A TEST.\n",
+      "keys": "Rthis is a test.<Esc>u",
+      "expect": {
+        "text": "THIS IS A TEST.\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: 15 Backspaces restore original at caret 0",
+      "input": "THIS IS A TEST.\n",
+      "keys": "Rthis is a test.<BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><BS><Esc>",
+      "expect": {
+        "text": "THIS IS A TEST.\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: multibyte é and 中 overwrite one snapshot character each",
+      "input": "hello world\n",
+      "keys": "Ré中<Esc>",
+      "expect": {
+        "text": "é中llo world\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "replace: multibyte Backspaces restore the original characters",
+      "input": "hello world\n",
+      "keys": "Ré中<BS><BS><Esc>",
+      "expect": {
+        "text": "hello world\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "insert: multibyte é中 keeps UTF-16 cursor offsets",
+      "input": "ab\n",
+      "keys": "llié中<Esc>",
+      "expect": {
+        "text": "aé中b\n",
+        "line": 1,
+        "col": 3
+      }
+    },
+    {
+      "name": "motion: multibyte prefixes keep UTF-16 cursor offsets",
+      "input": "é中abc\n",
+      "keys": "l$x",
+      "expect": {
+        "text": "é中ab\n",
+        "line": 1,
+        "col": 4
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { TextareaAdapter } from "./adapters/textarea.js";
 import { ContenteditableAdapter } from "./adapters/contenteditable.js";
 import { bindTheme } from "./adapters/theme.js";
 import { systemClipboard } from "./adapters/clipboard.js";
+export { initVimCore } from "./engine/engine.js";
 
 /**
  * Which adapter owns this element.

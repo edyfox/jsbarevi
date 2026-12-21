@@ -2,7 +2,9 @@
 // and the message when the server is unreachable. Uses a real HTTP server.
 
 import { createServer } from "node:http";
-import { Engine } from "../src/engine/engine.js";
+import { Engine, initVimCore } from "../src/engine/engine.js";
+
+await initVimCore();
 import { HttpEditorSession } from "../src/adapters/editor-session.js";
 
 let pass = 0, fail = 0;

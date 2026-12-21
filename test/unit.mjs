@@ -1,7 +1,9 @@
 // Unit tests for what a keystroke-level differential cannot see: prompts, the
 // `:` line, the regex contract, registers, marks and the viewport capability.
 
-import { Engine, Mode } from "../src/engine/engine.js";
+import { Engine, Mode, initVimCore } from "../src/engine/engine.js";
+
+await initVimCore();
 import { THEMES, LIGHT_SWITCH, luminance, parseColor, themeFromColor } from "../src/adapters/theme.js";
 import { deliberateLeave } from "../src/adapters/focus-mode.js";
 

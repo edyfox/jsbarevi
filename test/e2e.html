@@ -32,7 +32,8 @@ zeta eta theta</textarea>
 <textarea id="hscroll" aria-label="fixture horizontal scroll" spellcheck="false" rows="2"></textarea>
 
 <script type="module">
-  import { attach } from "../src/entry.js";
+  import { attach, initVimCore } from "../src/entry.js";
+  await initVimCore();
 
   const ta = document.getElementById("field");
   const input = document.getElementById("single");

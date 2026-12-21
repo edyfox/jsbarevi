@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "jsbarevi — vi keys in any text field",
+  "name": "jsbarevi \u2014 vi keys in any text field",
   "version": "__VERSION__",
   "version_name": "__VERSION_NAME__",
   "description": "__DESCRIPTION__",
@@ -24,21 +24,39 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["storage", "activeTab", "clipboardRead"],
-  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "clipboardRead"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["escape-blocker.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "escape-blocker.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
     },
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start",
       "all_frames": true
     }
-  ]
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
 }

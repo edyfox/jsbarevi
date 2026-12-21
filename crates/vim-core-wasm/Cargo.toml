@@ -1,0 +1,14 @@
+[package]
+name = "vim-core-wasm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "wasm-bindgen adapter for the vim-core editor engine"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "=0.3.106"
+vim-core = { path = "../vim-core" }
+wasm-bindgen = "=0.2.129"

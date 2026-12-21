@@ -1,0 +1,12 @@
+[package]
+name = "vim-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Pure Rust vi editor engine shared by jsbarevi and OpenCode's composer Vim layer"
+
+[dependencies]
+regex = "1"
+
+[dev-dependencies]
+serde_json = "1"

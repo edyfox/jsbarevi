@@ -79,7 +79,8 @@ const PAGE = `<!doctype html>
     window.hostLog.model = parse();
   });
 
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.attach = attach;
   window.handle = attach(editor, { editorUrl: "" });
   window.hostLog.model = parse();
@@ -116,7 +117,8 @@ const MODEL_HOST = `<!doctype html>
     else if (it === "insertText") model = e.data ? model + e.data : editor.textContent;
   });
   window.rerender = () => { editor.textContent = model; window.hostLog.rerenders++; };
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -135,7 +137,8 @@ const REVERTING_HOST = `<!doctype html>
   editor.addEventListener("input", () => {
     setTimeout(() => { editor.textContent = model; window.hostLog.reverts++; }, 60);
   });
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -169,7 +172,8 @@ const NORMALIZING_HOST = `<!doctype html>
       : editor.textContent.replace(/[\u200b]/g, "").replace(/^\\n+$/, "");
     paint();                                  // repaint at once, the way editor-kit does
   });
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -183,7 +187,8 @@ const PADDED_HOST = `<!doctype html>
 <div id="editor" contenteditable="true">test<span data-zero-space="true">\u200b</span></div>
 <script type="module">
   const editor = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -198,7 +203,8 @@ const SEALED_HOST = `<!doctype html>
   globalThis.__jsbareviDestructiveEdits = false;
   window.reports = [];
   globalThis.__jsbareviReport = (src, detail) => window.reports.push([src, detail]);
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(document.getElementById("editor"), { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -225,7 +231,8 @@ const KEYS_ONLY_HOST = `<!doctype html>
     model = model.slice(0, -1);
     paint();
   }, true);
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -238,7 +245,8 @@ const NOTE_HOST = `<!doctype html>
 <div id="editor" contenteditable="true">alpha<br>beta gamma</div>
 <script type="module">
   const editor = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   // Select the first line the way a person does (Shift+Home), then let the BROWSER cut it:
   // delete the range and report it as the host's own edit, which is what a real Cut does.
@@ -297,7 +305,8 @@ const SILENT_DELETE_HOST = `<!doctype html>
     window.hostLog.deletes++;
     if (!window.hostLog.leaveRange) sel.collapse(anchor, Math.min(at, anchor.textContent ? anchor.textContent.length : 0));
   }, true);
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.selectAlpha = () => {
     const r = document.createRange();
@@ -336,7 +345,8 @@ const SILENT_REFLOW_HOST = `<!doctype html>
 <script type="module">
   const editor = document.getElementById("editor");
   const { getFlatText } = await import("/src/adapters/contenteditable-dom.js");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.flat = () => getFlatText(editor);
   window.hostLog = { deletes: 0, reflows: 0, inputs: 0, leaveRange: false };
   editor.addEventListener("input", () => { window.hostLog.inputs++; });
@@ -387,7 +397,8 @@ const BLOCK_HOST = `<!doctype html>
   const editor = document.getElementById("editor");
   const { getFlatText } = await import("/src/adapters/contenteditable-dom.js");
   window.flat = () => getFlatText(editor);
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.ready = true;
 </script>`;
@@ -398,7 +409,8 @@ const REATTACH_HOST = `<!doctype html>
 <div id="editor" contenteditable="true">test</div>
 <script type="module">
   const editor = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.editor = editor;
   window.first = attach(editor, { editorUrl: "" });
   window.second = attach(editor, { editorUrl: "" });   // the host re-attaches the same node
@@ -419,7 +431,8 @@ const DRIVER_HOST = `<!doctype html>
 <script type="module">
   const editor = document.getElementById("editor");
   const refuse = location.search.includes("refuse");
-  const { attach, domDriver } = await import("/src/entry.js");
+  const { attach, domDriver, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.driverLog = [];
   const note = (name) => { window.driverLog.push(name); };
   const driver = {
@@ -453,7 +466,8 @@ button{margin-top:12px}</style>
 <button id="other">elsewhere</button>
 <script type="module">
   const editor = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   window.handle = attach(editor, { editorUrl: "" });
   window.editor = editor;
   window.flat = () => [...editor.childNodes].map((n) =>
@@ -479,7 +493,8 @@ const LARK_DRIVER_HOST = `<!doctype html>
 <script type="module">
   window.addEventListener("error", (e) => { window.__err = String((e && e.message) || e); });
   const el = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   const { larkDriver } = await import("/src/adapters/lark-driver.js");
   const query = new URLSearchParams(location.search);
   const withHost = !query.has("nohost");
@@ -580,7 +595,8 @@ const LARK_TRAIL_HOST = `<!doctype html>
 <meta charset="utf-8">
 <div id="editor" contenteditable="true"><div class="ace-line">aaaaaa</div><div class="ace-line">bbbbbb</div><div class="ace-line">cccccc</div><div class="ace-line"><br></div><div class="ace-line"><br></div></div>
 <script type="module">
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   const { larkDriver } = await import("/src/adapters/lark-driver.js");
   const el = document.getElementById("editor");
   window.handle = attach(el, { editorUrl: "", driver: larkDriver });
@@ -618,7 +634,8 @@ const LARK_MODEL_HOST = `<!doctype html>
 <div class="lark-chat-composer"><div id="editor" contenteditable="true"></div></div>
 <script type="module">
   const el = document.getElementById("editor");
-  const { attach } = await import("/src/entry.js");
+  const { attach, initVimCore } = await import("/src/entry.js");
+  await initVimCore();
   const { larkDriver, larkModelMap } = await import("/src/adapters/lark-driver.js");
   const q = new URLSearchParams(location.search);
   const eolLast = !q.has("noEol");
