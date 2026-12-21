@@ -2641,9 +2641,9 @@ in `script-src`.
 - Cursor workbench: allowed (`script-src 'self' 'unsafe-eval' blob:`).
 - Claude Code webview: **blocked** (`script-src 'nonce-{{NONCE}}'` has no wasm token).
 - Codex webview: **blocked** (`script-src <cspSource>` has no wasm token).
-- Lark: **expected blocked** (its page CSP refuses `new Function`, so no `'unsafe-eval'`;
-  no wasm-unsafe-eval evidence and no `.wasm` shipped in its asar). Live probe needs a
-  patched payload under sudo; not yet measured on-device.
+- Lark: **allowed** (live probe 2026-12-21 on Lark 8.0.18 / Chrome 147: the
+  messenger-chat shell reported `module: ok`, `instantiate: ok`; the page permits
+  WebAssembly even though `new Function` is refused).
 
 Blocked page-world hosts need a decision before their payloads are repointed: the
 per-host patch tools can amend the host CSP with the single narrow `'wasm-unsafe-eval'`
