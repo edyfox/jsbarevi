@@ -3,9 +3,10 @@
 Everything below is the exact text for the store form. The build artifact is
 `dist/jbarevi-<version>.zip` (from `npm run build:ext`).
 
-> **Status: `0.9.0` uploaded 2026-12-13, in Store review. The live package is `0.7.1+db93e83`
-> (verified 2026-12-13 by `npm run store:version`); this header said 0.6.1 for weeks after 0.7.0
-> replaced it, which is the trap the release row and the watcher exist to prevent.**
+> **Status: `1.0.0` release candidate built 2026-12-21 (`1.0.0+b43f08b`, artifact
+> `dist/jsbarevi-1.0.0.zip`), ready to upload. The live package is `0.9.0+5b1252e`
+> (verified 2026-12-21 by `npm run store:version`); this header said 0.6.1 for weeks after
+> 0.7.0 replaced it, which is the trap the release row and the watcher exist to prevent.**
 >
 > **0.6.1 was PUBLISHED 2026-11-24 and is KNOWN BROKEN — never quote it as the current build.**
 > <https://chromewebstore.google.com/detail/jsbarevi-%E2%80%94-vi-keys-in-any/kjkagomcgiagbieohmbapadgjojcpmea>
