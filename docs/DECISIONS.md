@@ -2652,3 +2652,7 @@ Decision (2026-12-21): Claude and Codex webviews get the single narrow
 verified and restorable; it does not enable `eval`/`new Function`. Fixture probes with
 the exact patched policies report `module: ok`, `instantiate: ok`; the unpatched
 policies report blocked. The old JS engine is not kept as a second implementation.
+
+Devin Desktop and Cursor use the same wasm engine through `tools/devin-payload.mjs` and
+`tools/cursor-payload.mjs`; the Devin payload's Slate gate is `[data-slate-editor]` with
+`.monaco-editor`/`.inputarea` refused (see `test/devin-payload.mjs`).
