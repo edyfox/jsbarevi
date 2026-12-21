@@ -2645,8 +2645,10 @@ in `script-src`.
   messenger-chat shell reported `module: ok`, `instantiate: ok`; the page permits
   WebAssembly even though `new Function` is refused).
 
-Blocked page-world hosts need a decision before their payloads are repointed: the
-per-host patch tools can amend the host CSP with the single narrow `'wasm-unsafe-eval'`
-token where the host template is patchable (Claude/Codex webviews), or a generated
-non-wasm fallback from the same crate would be needed for hosts whose CSP cannot be
-amended. The old JS engine is not silently kept as a second implementation.
+Decision (2026-12-21): Claude and Codex webviews get the single narrow
+`'wasm-unsafe-eval'` token added to the generated webview `script-src` template via
+`_local/bin/chat-webview-ext-patch` (Claude `extension.js` chat-panel CSP, Codex
+`out/extension.js` `Vle` CSP builder). The patch is integrity-marked, backed up,
+verified and restorable; it does not enable `eval`/`new Function`. Fixture probes with
+the exact patched policies report `module: ok`, `instantiate: ok`; the unpatched
+policies report blocked. The old JS engine is not kept as a second implementation.
