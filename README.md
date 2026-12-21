@@ -224,10 +224,13 @@ an undo step, so `i<Esc>u` does not consume one). Measured against vim and nvi;
 busybox's per-operation undo disagrees, which is recorded in `docs/ENGINE.md`.
 
 `R` is real replace mode, not insert: typing overwrites, Backspace restores the
-character it replaced, and typing past the end of a line appends (measured against
-vim, busybox **and** nvi). Because insert mode belongs to the host, the engine
-rebuilds the text from a snapshot taken when `R` was pressed — see
-`Engine.applyHostEdit`.
+character it replaced, typing past the end of a line appends, and Enter replaces the
+character under the cursor with a newline (deliberate busybox divergence from vim/nvi).
+A cursor move finalizes the run and starts a fresh one; Backspace/C-w/C-u past the typed
+run are wrapping cursor movement; visual from replace returns to a fresh replace run on
+Esc. Because insert mode belongs to the host, the engine rebuilds the text from a snapshot
+taken when `R` was pressed — see `Engine.applyHostEdit`; the full decisions are in
+`docs/DECISIONS.md` (2026-12-21) and issue `edyfox/jsbarevi#1`.
 
 `J` inserts a separator only when the line joined into has **none of its own**: a
 trailing space or tab already separates, so no second one is added (measured against

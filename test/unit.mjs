@@ -788,16 +788,18 @@ console.log("\n\x1b[1minsert-mode C-w and C-u: what a keystroke differential can
   eq("C-w in an empty buffer is consumed", empty.feed("C-w").handled, true);
   eq("C-u in an empty buffer is consumed", empty.feed("C-u").handled, true);
 
-  // Column 1 with a line above it: vim JOINS the previous line here, and this engine
-  // deliberately does not (docs/ENGINE.md, "what is deliberately not covered"). The
-  // break has to be visible at the API: the key is consumed, and the text is untouched.
+  // Column 1 with a line above it: C-w and C-u cross the line boundary and delete the
+  // line break (join with the previous line), matching measured vim.
   const colOne = mk("abc\ndef\n", 0);
   colOne.feed("j");
   colOne.feed("i");
   eq("C-w at column 1 is consumed", colOne.feed("C-w").handled, true);
-  eq("...and does NOT join the line above, by design", colOne.hostText, "abc\ndef");
-  eq("C-u at column 1 is consumed too", colOne.feed("C-u").handled, true);
-  eq("...and also does not join", colOne.hostText, "abc\ndef");
+  eq("...and joins the line above", colOne.hostText, "abcdef");
+  const colOneU = mk("abc\ndef\n", 0);
+  colOneU.feed("j");
+  colOneU.feed("i");
+  eq("C-u at column 1 is consumed too", colOneU.feed("C-u").handled, true);
+  eq("...and also joins", colOneU.hostText, "abcdef");
 
   // Undo granularity: the deletion belongs to the INSERT, so Esc then one `u` puts the
   // whole thing back - it must not become its own step. (An insert whose net effect is
@@ -833,14 +835,162 @@ console.log("\n\x1b[1minsert-mode C-w and C-u: what a keystroke differential can
   type("Z");
   eq("typing after it still replaces in place", e.hostText, "abZdef");
 
-  // Nothing typed yet: there is nothing to un-type, so pre-existing text is OUT of
-  // reach rather than deleted. vim leaves no text change here either (it does move its
-  // cursor; that one pixel of divergence is recorded in ENGINE.md).
+  // Nothing typed yet: C-w becomes cursor movement (word back), never a deletion.
+  // Typing after it replaces at the new caret.
   const r = mk("abc def\n");
   r.feed("l"); r.feed("l");
   r.feed("R");
-  r.feed("C-w");
-  eq("C-w in replace mode with nothing typed deletes nothing", r.hostText, "abc def");
+  eq("C-w in replace mode with nothing typed is consumed", r.feed("C-w").handled, true);
+  eq("...it deletes nothing", r.hostText, "abc def");
+  eq("...and moves the cursor to the previous word start", r.cursor, 0);
+  r.applyHostEdit("Zbc def", 1);
+  eq("...so typing replaces there", r.hostText, "Zbc def");
+}
+
+console.log("\n\x1b[1mreplace mode: cursor movement, wrapping, visual origin\x1b[0m");
+{
+  const hostType = (e, text) => {
+    const v = e.hostText;
+    const c = Math.min(e.cursor, v.length);
+    e.applyHostEdit(v.slice(0, c) + text + v.slice(c), c + text.length);
+  };
+  // Cursor movement finalizes the run and starts a fresh one.
+  const e = mk("abcd\n");
+  e.feed("R");
+  hostType(e, "X"); hostType(e, "Y");
+  eq("R XY replaces the first two characters", e.hostText, "XYcd");
+  e.hostCaretMoved(e.hostText, 3);
+  eq("a host caret move keeps the text", e.hostText, "XYcd");
+  hostType(e, "Z");
+  eq("typing at the new caret replaces there", e.hostText, "XYcZ");
+  e.feed("Esc");
+  eq("the cursor move split the undo history", e.undoStack.length, 2);
+  e.feed("u");
+  eq("first undo returns to the post-move text", e.hostText, "XYcd");
+  e.feed("u");
+  eq("second undo restores the original text", e.hostText, "abcd");
+
+  // Backspace in the fresh run recovers only that run's character, not the old one.
+  const bs = mk("abcd\n");
+  bs.feed("R"); hostType(bs, "X"); hostType(bs, "Y");
+  bs.hostCaretMoved(bs.hostText, 3);
+  hostType(bs, "Z");
+  eq("typing at the new caret replaces 'd'", bs.hostText, "XYcZ");
+  bs.feed("BS");
+  eq("Backspace restores only what the new run replaced", bs.hostText, "XYcd");
+  bs.feed("BS");
+  eq("further Backspace moves the caret instead of restoring the old run", [bs.hostText, bs.cursor], ["XYcd", 2]);
+
+  // A no-op caret update (echo / failed motion) must not finalize.
+  const n = mk("abcd\n");
+  n.feed("R"); hostType(n, "X");
+  n.hostCaretMoved(n.hostText, n.cursor);
+  n.feed("BS");
+  eq("a no-op caret update does not finalize the run", n.hostText, "abcd");
+
+  // Moving before typing finalizes an empty run; typing replaces at the new caret.
+  const m = mk("abcd\n");
+  m.feed("l"); m.feed("l"); m.feed("R");
+  m.hostCaretMoved("abcd", 0);
+  hostType(m, "Z");
+  eq("moving before typing arms replace at the new caret", m.hostText, "Zbcd");
+
+  // Backspace past the run is cursor movement: restore typed first, then wrap left.
+  const b = mk("one\ntwo\n");
+  b.feed("j"); b.feed("R");
+  eq("BS past the run is consumed", b.feed("BS").handled, true);
+  eq("...wraps to the previous line end", b.cursor, 3);
+  eq("...without changing text", b.hostText, "one\ntwo");
+  hostType(b, "Z");
+  eq("...so typing appends at that line end", b.hostText, "oneZ\ntwo");
+
+  const b2 = mk("abcd\n");
+  b2.feed("l"); b2.feed("l"); b2.feed("R");
+  hostType(b2, "X");
+  b2.feed("BS");
+  eq("BS restores typed text first", b2.hostText, "abcd");
+  eq("...cursor at the run start", b2.cursor, 2);
+  b2.feed("BS");
+  eq("...a second BS moves past the start", b2.cursor, 1);
+  eq("...without deleting untouched text", b2.hostText, "abcd");
+
+  // C-w / C-u past the run move by word / line start and wrap across lines.
+  const w = mk("one two\nthree four\n");
+  w.feed("j"); w.feed("R");
+  eq("C-w past the run is consumed", w.feed("C-w").handled, true);
+  eq("...moves to the previous line end", w.cursor, 7);
+  w.feed("C-w");
+  eq("...a second C-w moves to the previous word start", w.cursor, 4);
+  hostType(w, "Z");
+  eq("...typing replaces there", w.hostText, "one Zwo\nthree four");
+
+  const u = mk("one two\nthree four\n");
+  u.feed("j"); u.feed("R");
+  u.feed("C-u");
+  eq("C-u past the run moves to the previous line end", u.cursor, 7);
+  u.feed("C-u");
+  eq("...a second C-u moves to the previous line start", u.cursor, 0);
+  hostType(u, "Z");
+  eq("...typing replaces there", u.hostText, "Zne two\nthree four");
+
+  // Enter at EOL through a real adapter-shaped host edit (fromField adds the terminator).
+  const { fromField } = await import("../src/engine/buffer.js");
+  const ent = mk("abc\n");
+  ent.feed("R");
+  ent.hostCaretMoved(ent.hostText, 3);
+  ent.applyHostEdit(fromField("abc\n"), 4);
+  eq("Enter at EOL appends a newline", ent.hostText, "abc\n");
+  hostType(ent, "X");
+  eq("...typing lands on the new line", ent.hostText, "abc\nX");
+  ent.feed("BS");
+  eq("...one BS removes the typed X", ent.hostText, "abc\n");
+  ent.feed("BS");
+  eq("...a second BS removes the appended newline", ent.hostText, "abc");
+}
+
+{
+  // Visual mode entered from replace: the origin is remembered; Esc / host-native edits
+  // return to a fresh replace run, change commands go to plain insert, operators follow vim.
+  const hostType = (e, text) => {
+    const v = e.hostText;
+    const c = Math.min(e.cursor, v.length);
+    e.applyHostEdit(v.slice(0, c) + text + v.slice(c), c + text.length);
+  };
+  const e = mk("abcd\n");
+  e.feed("R");
+  hostType(e, "X");
+  e.enterVisualFromHost(0, 2);
+  eq("entering visual from replace clears the replace session", e.replaceSession, null);
+  eq("...remembers the replace origin", e.visualReplaceOrigin, true);
+  eq("...and enters visual mode", e.mode, Mode.VISUAL);
+  e.feed("Esc");
+  eq("Esc returns to replace mode", e.mode, Mode.INSERT);
+  eq("...with a fresh replace run", !!e.replaceSession, true);
+  eq("...and clears the origin", e.visualReplaceOrigin, false);
+  hostType(e, "Q");
+  eq("typing overwrites at the fresh caret", e.hostText, "XbQd");
+
+  const c = mk("abcd\n");
+  c.feed("R");
+  c.enterVisualFromHost(0, 2);
+  c.feed("c");
+  eq("visual c enters plain insert and drops replace", [c.mode, c.replaceSession], [Mode.INSERT, null]);
+
+  const dd = mk("abcd\n");
+  dd.feed("R");
+  dd.enterVisualFromHost(0, 2);
+  dd.feed("d");
+  eq("visual d ends in normal and drops replace", [dd.mode, dd.replaceSession], [Mode.NORMAL, null]);
+
+  const h = mk("abcd\n");
+  h.feed("R");
+  hostType(h, "X");
+  h.enterVisualFromHost(0, 2);
+  h.restoreReplaceFromVisual(3);
+  eq("restoring replace from visual clears visual and re-arms", [h.mode, !!h.replaceSession, h.visualReplaceOrigin], [Mode.INSERT, true, false]);
+  eq("...at the requested caret", h.cursor, 3);
+  hostType(h, "Q");
+  eq("...and typing replaces there", h.hostText, "XbcQ");
 }
 
 console.log("\n\x1b[1mcase operators: the parts a keystroke differential cannot see\x1b[0m");
@@ -1134,6 +1284,16 @@ console.log("\n\x1b[1mnative shortcuts: refused, delegated, or simulated\x1b[0m"
   eq("shift+End in VISUAL LINE is g$", shiftMotionFor(ev("End"), Mode.VISUAL_LINE), "g$");
   eq("...and in charwise visual it stays the host's", shiftMotionFor(ev("ArrowDown"), Mode.VISUAL), null);
   eq("...as it does in normal mode", shiftMotionFor(ev("ArrowDown"), Mode.NORMAL), null);
+  eq("shift+Left in VISUAL LINE wraps with CaretLeft", shiftMotionFor(ev("ArrowLeft"), Mode.VISUAL_LINE), "CaretLeft");
+  eq("shift+Right in VISUAL LINE wraps with CaretRight", shiftMotionFor(ev("ArrowRight"), Mode.VISUAL_LINE), "CaretRight");
+  const plain = (key) => ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false });
+  const { tokenFor } = await import("../src/adapters/keys.js");
+  eq("normal ArrowLeft is the wrapping CaretLeft token", tokenFor(plain("ArrowLeft"), Mode.NORMAL), "CaretLeft");
+  eq("normal ArrowRight is the wrapping CaretRight token", tokenFor(plain("ArrowRight"), Mode.NORMAL), "CaretRight");
+  eq("insert Arrows stay with the host", [
+    tokenFor(plain("ArrowLeft"), Mode.INSERT),
+    tokenFor(plain("ArrowRight"), Mode.INSERT),
+  ], [null, null]);
 }
 
 {

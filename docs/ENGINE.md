@@ -396,8 +396,18 @@ properties fall out for free:
 
 - **Backspace restores the replaced character**, because the text is recomputed
   from the snapshot with a shorter `typed`, not patched in place.
-- **the whole session is one undo step**, because the block opened by `R` does not
-  close until insert mode ends.
+- **a run is one undo step** until cursor movement finalizes it; a real caret move
+  closes the undo block, starts a fresh replace run at the new caret, and the old
+  snapshot is no longer recoverable (2026-12-21 decisions, see `docs/DECISIONS.md`).
+
+The 2026-12-21 decision pass added: Enter replaces the character under the cursor with
+a newline (deliberate busybox divergence from vim/nvi); `BS`/`C-w`/`C-u` past the typed
+run are cursor movement that wraps across lines without deleting text; `hostCaretMoved`
+finalizes the run on any real caret move; visual entered from replace clears the session
+and returns to a fresh replace run on Esc/click/host edit, while `c`/`s` go to plain
+INSERT and other visual operators follow vim; `h`/`l` stop at line boundaries while
+arrows, `BS`, and `Space` wrap. Full rationale and measurements are in
+`docs/DECISIONS.md` and `oracle/cases/replace.json` / `wrap.json`.
 
 Measured after implementing, not before: vim, busybox and nvi all agree on
 overwriting, Backspace restore, and appending past the end of a line
@@ -812,10 +822,10 @@ discovered.
 | `Axy<C-u>` | `foo bar` | `foo bar` | `foo bar` | `foo barxy␕` | `foo bar` |
 | `llli<C-u>` | `abcdef` | `def` | `abcdef` | `abc␕def` | `def` |
 | `llliXY<C-u>` | `abcdef` | `abcdef` | `abcdef` | `abcXY␕def` | `abcdef` |
-| `ji<C-w>` | `abc\ndef` | `abcdef` | `abc\ndef` | `abc\n␗def` | **`abc\ndef`** |
-| `ji<C-u>` | `abc\ndef` | `abcdef` | `abc\ndef` | `abc\n␕def` | **`abc\ndef`** |
+| `ji<C-w>` | `abc\ndef` | `abcdef` | `abc\ndef` | `abc\n␗def` | `abcdef` |
+| `ji<C-u>` | `abc\ndef` | `abcdef` | `abc\ndef` | `abc\n␕def` | `abcdef` |
 
-The last two rows are the one place we differ from vim, on purpose — see below.
+The last two rows match vim since the 2026-12-21 decision pass (line join at column 1).
 
 ### The two rules that are not in the documentation
 
@@ -891,9 +901,7 @@ suite: a case that asserts a divergence would ossify it.
 
 | Not covered | What happens | Why it stays |
 |---|---|---|
-| **the line JOIN at column 1** | vim deletes the line break and joins the lines (`ji<C-w>` on `abc\ndef` → `abcdef`); here the key is consumed and the text is untouched | it costs three interacting states — `eol`, `start`, and whether the break was typed by THIS insert or already existed — for a corner that is rarely intended, and an accidental join in a message composer merges two sentences. Undo would fix it, but the cheapest bug is the one that cannot happen |
 | `.` after a deletion-only insert | `A<C-w><Esc>j.` deletes a word per line in vim; here `.` repeats an insert that inserted nothing | `.` is recorded by diffing the snapshot, not by recording keys. A real fix is a key-recording buffer — the subsystem `"0`-`"9` and macros were refused for |
-| replace mode, nothing typed | vim changes no text but moves its cursor to the previous word's start (`llR<C-w>` then `Z` overwrites `a`, not `c`); here the command is inert | text is identical either way; reproducing a cursor jump that surprises people is not a feature |
 | Latin-1 letters | `A<C-w>` on `café` deletes `é` alone; vim deletes the whole word | that is `iskeyword` (192-255), shared with `w`, `b`, `db` and `iw` — a word-motion change, not an insert-mode one |
 | IME composition mid-insert | untouched: the key never reaches the engine | composition is the host's; a rewrite during composition is not a deletion |
 | a host that rewrites the buffer mid-insert | the replace snapshot rebases on the next host edit, and C-w then acts on what the host left | no measurement covers "reflow *then* C-w" — unmeasured rather than wrong |
@@ -910,9 +918,9 @@ and it removes a duplication instead of adding a surface:
 
 | keys | input | vim = ours |
 |---|---|---|
-| `RXY<C-w>` — C-w over typed text puts the displaced characters back | `abcdef` | `abcdef` |
-| `RXY<C-w><C-w>` — and a deletion past the typed run does nothing | `abc def` | `abc def` |
-| `llRXY<C-u>Z` — C-u un-typed, then typing replaces again | `abcdef` | `abZdef` |
+| `RXY<C-w>` - C-w over typed text puts the displaced characters back | `abcdef` | `abcdef` |
+| `RXY<C-w><C-w>` - C-w past the typed run is cursor movement (wraps across lines) | `abc def` | same text, cursor moved to word start |
+| `llRXY<C-u>Z` - C-u un-typed, then typing replaces again | `abcdef` | `abZdef` |
 
 Everything else about replace mode already existed; this only teaches it to un-type.
 

@@ -110,6 +110,15 @@ export class VimEngine {
         return ret;
     }
     /**
+     * @param {string} text
+     * @param {number} cursor
+     */
+    hostCaretMoved(text, cursor) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.vimengine_hostCaretMoved(this.__wbg_ptr, ptr0, len0, cursor);
+    }
+    /**
      * @returns {string}
      */
     get hostText() {
@@ -245,6 +254,12 @@ export class VimEngine {
         wasm.vimengine_reset(this.__wbg_ptr);
     }
     /**
+     * @param {number} cursor
+     */
+    restoreReplaceFromVisual(cursor) {
+        wasm.vimengine_restoreReplaceFromVisual(this.__wbg_ptr, cursor);
+    }
+    /**
      * @param {number} host_offset
      */
     setCursorFromHost(host_offset) {
@@ -330,6 +345,13 @@ export class VimEngine {
     visualAnchor() {
         const ret = wasm.vimengine_visualAnchor(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get visualReplaceOrigin() {
+        const ret = wasm.vimengine_visualReplaceOrigin(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * @returns {any}

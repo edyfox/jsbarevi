@@ -76,6 +76,7 @@ export class TextareaAdapter {
     this._reasserts = [];
     this._projectionOff = false;
     this._mouseDown = false;
+    this._composing = false;
     this._beforeClick = null;
     // The mode to come back in after a blur (see focus-mode.js).
     this._returnMode = null;
@@ -91,6 +92,8 @@ export class TextareaAdapter {
     this._bound = {
       keydown: (e) => this._onKeydown(e),
       input: () => this.syncFromHost(),
+      compositionstart: () => { this._composing = true; },
+      compositionend: () => { this._composing = false; },
       mouseup: (e) => this._onMouseUp(e),
       // A press INSIDE the projected range is a drag-and-drop candidate in Chromium, and
       // a drag in visual mode must never MOVE TEXT: vim has no such gesture, and the move
@@ -171,6 +174,8 @@ export class TextareaAdapter {
     // key twice, and `d` twice is `dd`: it deleted a whole line instead of a word.
     if (!opts.keysDispatchedByHost) window.addEventListener("keydown", this._bound.keydown, true);
     el.addEventListener("input", this._bound.input);
+    el.addEventListener("compositionstart", this._bound.compositionstart);
+    el.addEventListener("compositionend", this._bound.compositionend);
     el.addEventListener("blur", this._bound.blur);
     el.addEventListener("focus", this._bound.focus);
     el.addEventListener("scroll", this._bound.scroll);
@@ -231,6 +236,8 @@ export class TextareaAdapter {
   destroy() {
     if (!this._keysDispatchedByHost) window.removeEventListener("keydown", this._bound.keydown, true);
     this.el.removeEventListener("input", this._bound.input);
+    this.el.removeEventListener("compositionstart", this._bound.compositionstart);
+    this.el.removeEventListener("compositionend", this._bound.compositionend);
     this.el.removeEventListener("blur", this._bound.blur);
     this.el.removeEventListener("focus", this._bound.focus);
     this.el.removeEventListener("scroll", this._bound.scroll);
@@ -384,10 +391,17 @@ export class TextareaAdapter {
     //   1. it must be UNDOABLE, or `u` skips it and undoes an older command;
     //   2. visual mode ends — the range it was measured from is gone;
     //   3. it ends in the mode the selection was MADE FROM: one begun in insert goes back
-    //      to insert, because that is where the next keystroke belongs.
+    //      to insert, because that is where the next keystroke belongs. A selection begun
+    //      in replace starts a fresh replace run at the resulting caret.
+    const fromReplace = this.engine.visualReplaceOrigin;
     this.engine.recordHostEdit(fromField(before), prevCursor);
-    this.engine.mode = this._selectionReturn || Mode.NORMAL;
-    this.engine.visual = null;
+    if (fromReplace) {
+      this._selectionReturn = null;
+      this.engine.restoreReplaceFromVisual(this.engine.cursor);
+    } else {
+      this.engine.mode = this._selectionReturn || Mode.NORMAL;
+      this.engine.visual = null;
+    }
     return true;
   }
 
@@ -401,6 +415,7 @@ export class TextareaAdapter {
   _onSelectionChange() {
     if (document.activeElement !== this.el) return;
     if (Date.now() < this._ignoreSelectionUntil) return;
+    if (this._composing) return;
     if (this.engine.prompt) return;
     const start = this.el.selectionStart ?? 0;
     const end = this.el.selectionEnd ?? start;
@@ -435,8 +450,9 @@ export class TextareaAdapter {
     }
 
     if (this.engine.mode === Mode.INSERT) {
-      // While inserting the host's insertion point IS the model.
-      this.engine.setText(fromField(this.el.value), start);
+      // While inserting the host's insertion point IS the model. In replace mode a real
+      // caret move finalizes the current run and starts a fresh one at the new caret.
+      this.engine.hostCaretMoved(fromField(this.el.value), start);
       return;
     }
     const before = this.engine.cursor;
@@ -506,7 +522,7 @@ export class TextareaAdapter {
         // A click while inserting: the host's insertion point is the model. A DRAG is a
         // selection, and a selection means visual mode in every mode (vim does the same:
         // State & MODE_INSERT + drag + 'mouse' has 'v' → MOUSE_MAY_VIS).
-        this.engine.setText(this.el.value, start);
+        this.engine.hostCaretMoved(fromField(this.el.value), start);
         this._emitMode();
         return;
       }
@@ -556,11 +572,18 @@ export class TextareaAdapter {
         // (mouse.c:769-776): a left click sets MOUSE_MAY_STOP_VIS, which calls
         // end_visual_mode_keep_button(); only a left *drag* starts visual mode.
         // Input Vim's handler does the same ("no selection - exit visual").
-        if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
-          this.engine.mode = Mode.NORMAL;
-          this.engine.visual = null;
+        const fromReplace = (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)
+          && this.engine.visualReplaceOrigin;
+        if (fromReplace) {
+          this._selectionReturn = null;
+          this.engine.restoreReplaceFromVisual(click ?? start);
+        } else {
+          if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
+            this.engine.mode = Mode.NORMAL;
+            this.engine.visual = null;
+          }
+          this.engine.setCursorFromHost(click ?? start);
         }
-        this.engine.setCursorFromHost(click ?? start);
       }
       this._commit();
       this._emitMode();

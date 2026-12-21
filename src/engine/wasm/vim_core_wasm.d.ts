@@ -16,6 +16,7 @@ export class VimEngine {
     extendVisualToClick(click: number, anchor: number, head: number): void;
     feedKeys(seq: string): any;
     feed(key: string): any;
+    hostCaretMoved(text: string, cursor: number): void;
     insertEntry(): any;
     constructor(opts: any);
     noteLineChange(_a: number, _b: number, _before: string): void;
@@ -25,6 +26,7 @@ export class VimEngine {
     recordHostEdit(previous_text: string, previous_cursor: number): boolean;
     registerRead(name: any): any;
     reset(): void;
+    restoreReplaceFromVisual(cursor: number): void;
     setCursorFromHost(host_offset: number): void;
     setCursorRaw(cursor: number): void;
     setMode(mode: string): void;
@@ -47,6 +49,7 @@ export class VimEngine {
     readonly replaceActive: boolean;
     readonly text: string;
     readonly undoLen: number;
+    readonly visualReplaceOrigin: boolean;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -68,6 +71,7 @@ export interface InitOutput {
     readonly vimengine_extendVisualToClick: (a: number, b: number, c: number, d: number) => void;
     readonly vimengine_feed: (a: number, b: number, c: number) => any;
     readonly vimengine_feedKeys: (a: number, b: number, c: number) => any;
+    readonly vimengine_hostCaretMoved: (a: number, b: number, c: number, d: number) => void;
     readonly vimengine_hostText: (a: number) => [number, number];
     readonly vimengine_insertEntry: (a: number) => any;
     readonly vimengine_insertRegPending: (a: number) => number;
@@ -83,6 +87,7 @@ export interface InitOutput {
     readonly vimengine_registerRead: (a: number, b: any) => any;
     readonly vimengine_replaceActive: (a: number) => number;
     readonly vimengine_reset: (a: number) => void;
+    readonly vimengine_restoreReplaceFromVisual: (a: number, b: number) => void;
     readonly vimengine_setCursorFromHost: (a: number, b: number) => void;
     readonly vimengine_setCursorRaw: (a: number, b: number) => void;
     readonly vimengine_setMode: (a: number, b: number, c: number) => void;
@@ -94,6 +99,7 @@ export interface InitOutput {
     readonly vimengine_text: (a: number) => [number, number];
     readonly vimengine_undoLen: (a: number) => number;
     readonly vimengine_visualAnchor: (a: number) => any;
+    readonly vimengine_visualReplaceOrigin: (a: number) => number;
     readonly vimengine_visualSelection: (a: number) => any;
     readonly vimengine_visualText: (a: number) => [number, number];
     readonly vimengine_yankRange: (a: number, b: number, c: number, d: number, e: any) => void;

@@ -48,7 +48,7 @@ export function tokenFor(e, mode) {
   }
   if (e.altKey || e.metaKey) return null;
   const caret = {
-    ArrowLeft: "h", ArrowRight: "l", ArrowUp: "gk", ArrowDown: "gj",
+    ArrowLeft: "CaretLeft", ArrowRight: "CaretRight", ArrowUp: "gk", ArrowDown: "gj",
     Home: "g0", End: "g$", PageUp: "C-b", PageDown: "C-f",
   };
   if (caret[e.key] !== undefined) {
@@ -80,7 +80,7 @@ export function tokenFor(e, mode) {
  * vim's own rule (`<S-Down>` extends a visual selection by a line).
  */
 const SHIFT_MOTION = {
-  ArrowLeft: "h", ArrowRight: "l", ArrowUp: "k", ArrowDown: "j",
+  ArrowLeft: "CaretLeft", ArrowRight: "CaretRight", ArrowUp: "k", ArrowDown: "j",
   Home: "g0", End: "g$", PageUp: "C-b", PageDown: "C-f",
 };
 

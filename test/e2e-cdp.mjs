@@ -474,7 +474,7 @@ async function main() {
     await sendNamedKey(session, "End");
     check("End is $, on the last character and never past it", await cursor(), 15);
     await sendNamedKey(session, "ArrowRight");
-    check("→ at the end of a line stays put (l never crosses the newline)", await cursor(), 15);
+    check("→ at the end of a line wraps to the next line start", await cursor(), 17);
     await sendNamedKey(session, "PageDown");
     check("PageDown is C-f and lands on the last line", await cursor(), 31);
     await sendNamedKey(session, "PageUp");
@@ -1375,6 +1375,86 @@ async function main() {
     check("the second overwrites the last one", await field(), "ZW");
     await typeKeys(session, "Q");
     check("typing past the end of the line appends", await field(), "ZWQ");
+    await sendKey(session, "Escape");
+
+    // 2026-12-21 replace decisions, adapter paths: Backspace at the run start must be
+    // consumed (never the host's delete), Enter replaces the char under the cursor, and an
+    // arrow move finalizes the run so the next character replaces at the new caret.
+    await evaluate(session, `(() => {
+      const a = window.jsbarevi.textarea.adapter;
+      a.engine.setText("abcd", 0);
+      a._commit(); a._emitMode();
+      document.getElementById('field').focus();
+      return true;
+    })()`);
+    await typeKeys(session, "R");
+    await sendKey(session, "Escape");
+    await evaluate(session, `(() => {
+      const a = window.jsbarevi.textarea.adapter;
+      a.engine.setText("abcd", 0);
+      a._commit(); a._emitMode();
+      document.getElementById('field').focus();
+      return true;
+    })()`);
+    await typeKeys(session, "R");
+    await sendKey(session, "Backspace");
+    check("Backspace at a fresh replace run does not delete text", await field(), "abcd");
+    await typeKeys(session, "X");
+    check("...and typing still replaces there", await field(), "Xbcd");
+    await sendKey(session, "Escape");
+
+    await evaluate(session, `(() => {
+      const a = window.jsbarevi.textarea.adapter;
+      a.engine.setText("abcd", 0);
+      a._commit(); a._emitMode();
+      document.getElementById('field').focus();
+      return true;
+    })()`);
+    await typeKeys(session, "R");
+    await sendNamedKey(session, "ArrowRight");
+    await sendNamedKey(session, "ArrowRight");
+    await typeKeys(session, "Y");
+    check("an arrow move in replace mode finalizes and replaces at the new caret", await field(), "abYd");
+    await sendKey(session, "Escape");
+
+    await evaluate(session, `(() => {
+      const a = window.jsbarevi.textarea.adapter;
+      a.engine.setText("abcd", 0);
+      a._commit(); a._emitMode();
+      document.getElementById('field').focus();
+      return true;
+    })()`);
+    await typeKeys(session, "R");
+    await sendKey(session, "Enter");
+    check("Enter replaces the character under the cursor with a newline", await field(), "\nbcd");
+    await typeKeys(session, "X");
+    check("...and typing then replaces on the new line", await field(), "\nXcd");
+    await sendKey(session, "Escape");
+
+    await evaluate(session, `(() => {
+      const a = window.jsbarevi.textarea.adapter;
+      a.engine.setText("abcd", 0);
+      a._commit(); a._emitMode();
+      document.getElementById('field').focus();
+      return true;
+    })()`);
+    await typeKeys(session, "R");
+    await typeKeys(session, "X");
+    await evaluate(session, `(() => {
+      const el = document.getElementById('field');
+      el.setSelectionRange(0, 2);
+      document.dispatchEvent(new Event("selectionchange"));
+      return true;
+    })()`);
+    check("a host selection from replace enters visual with the replace origin",
+      await evaluate(session, "(() => { const e = window.jsbarevi.textarea.adapter.engine; return [e.mode, e.visualReplaceOrigin, !!e.replaceSession]; })()"),
+      ["VISUAL", true, false]);
+    await sendKey(session, "Escape");
+    check("Esc from visual-replace returns to a fresh REPLACE run",
+      await evaluate(session, "(() => { const e = window.jsbarevi.textarea.adapter.engine; return [e.mode, !!e.replaceSession, e.visualReplaceOrigin]; })()"),
+      ["INSERT", true, false]);
+    await typeKeys(session, "Q");
+    check("...and typing overwrites at the fresh caret", await field(), "XQcd");
     await sendKey(session, "Escape");
 
     // ---------------------------------------------------------------------

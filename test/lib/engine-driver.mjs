@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Engine, Mode, initVimCore } from "../../src/engine/engine.js";
-import { fromField } from "../../src/engine/buffer.js";
+import { fromField, nextChar, prevChar } from "../../src/engine/buffer.js";
 
 await initVimCore();
 
@@ -16,7 +16,7 @@ const TOKENS = {
   "<C-r>": "C-r", "<C-w>": "C-w", "<C-u>": "C-u", "<C-d>": "C-d", "<C-f>": "C-f", "<C-b>": "C-b",
   "<C-e>": "C-e", "<C-y>": "C-y", "<C-g>": "C-g", "<Space>": " ",
   "<C-a>": "C-a", "<C-x>": "C-x",
-  // caret keys: HOST-owned in insert mode, vi's h/l outside it (see runOurs)
+  // caret keys: HOST-owned in insert mode; wrapping motions (CaretLeft/CaretRight) outside it
   "<Left>": "CaretLeft", "<Right>": "CaretRight",
 };
 const VIM_TOKENS = {
@@ -119,9 +119,15 @@ export function drive(engine, keys) {
     // event. Without this the driver typed "<Left>" into the buffer as text, which made
     // every "C-w after the caret moved" comparison measure nothing.
     if (key === "CaretLeft" || key === "CaretRight") {
-      const dir = key === "CaretLeft" ? -1 : 1;
-      if (engine.mode === Mode.INSERT) engine.setCursorFromHost(engine.cursor + dir);
-      else engine.feed(dir < 0 ? "h" : "l");
+      if (engine.mode === Mode.INSERT) {
+        const host = engine.hostText;
+        const target = key === "CaretLeft"
+          ? prevChar(host, engine.cursor)
+          : Math.min(nextChar(host, engine.cursor), host.length);
+        engine.hostCaretMoved(host, target);
+      } else {
+        engine.feed(key);
+      }
       continue;
     }
     const r = engine.feed(key);

@@ -143,6 +143,18 @@ export class Engine {
     this._sync();
   }
 
+  hostCaretMoved(hostText, hostCursor) {
+    this._wasm.hostCaretMoved(hostText ?? "", Number.isFinite(hostCursor) ? hostCursor : 0);
+    this._sync();
+  }
+
+  restoreReplaceFromVisual(cursor) {
+    this._wasm.restoreReplaceFromVisual(Number.isFinite(cursor) ? cursor : 0);
+    this._sync();
+  }
+
+  get visualReplaceOrigin() { return this._wasm.visualReplaceOrigin; }
+
   enterVisualFromHost(anchor, head, linewise = false) {
     this._wasm.enterVisualFromHost(anchor, head, !!linewise);
     this._sync();

@@ -82,14 +82,16 @@ at the end of the buffer) were measured and fixed — see "Divergences: closed" 
 replaying an insert by diffing a snapshot, and the viewport commands needing a host that
 can report a viewport.
 
-One motion divergence is deliberate and shared: **no motion wraps a line here.** vim's
-default `'whichwrap'` is `b,s`, so `<BS>` at column 1 jumps to the last character of the
-previous line and `<Space>` at the end of a line jumps forward. This engine's `h`,
-`<Space>` and `C.left` all stop at the line boundary, so `<BS>` does too (`j<BS>` stays on
-line 2; vim moves to line 1). The rest of `<BS>` is vim's: a caret-left that deletes
-nothing, in normal mode, in both visual modes, and as an operator's motion (`d<BS>`,
-`c<BS>`) — pinned in `oracle/cases/backspace.json`, with the wrapping case marked
-`noDifferential`.
+One motion rule was revised on 2026-12-21: **`h` and `l` never wrap, but `<BS>`, `<Space>`,
+and the arrow keys do.** vim's default `'whichwrap'` is `b,s`, so `<BS>` at column 1 jumps
+to the last character of the previous line and `<Space>` at the end of a line jumps forward.
+Those two now wrap here too. The arrow keys are a product extension: they wrap across hard
+line boundaries in normal/visual/operator forms to match host-native insert caret behavior
+(which already wraps). `h` and `l` remain line-local as in vim. The rest of `<BS>` is vim's:
+a caret-left that deletes nothing, in normal mode, in both visual modes, and as an operator's
+motion (`d<BS>`, `c<BS>`). Cross-line operator/visual ranges use ordinary charwise semantics
+(see the 2026-12-21 replace-mode decision section at the end of this file); `h`/`l` stop at
+the boundary, arrows/BS wrap.
 
 Four vi tokens from that family are **not bound yet**, and the table above no longer
 claims them: `^H` is `<BS>`'s own character and is covered, but `^J` (CR), `^M` (CR),
@@ -211,13 +213,13 @@ concrete consequences, all recorded in `docs/ENGINE.md`:
   option does not add a case to the test matrix, it **multiplies** it; three flags over two
   commands over the caret and replace-mode variants is a matrix nobody keeps running, and
   the third option in a codebase is where the suite stops being convincing. The behaviour
-  is fixed instead: typed text and the word before the insert start are deletable, a line
-  break never is.
-- **The line join at column 1 is deliberately not implemented.** vim deletes the break and
-  joins the lines there; here the key is consumed and the text is untouched. Supporting it
-  needs three interacting states (`eol`, `start`, and whether the break was typed by this
-  insert or already existed) for a corner that is rarely intended, and an accidental join
-  in a message composer merges two sentences.
+  is fixed instead: typed text, the word before the insert start, and (since 2026-12-21)
+  the line break at column 1 are deletable.
+- **The line join at column 1 is now implemented (revised 2026-12-21).** vim deletes the
+  break and joins the lines there; the engine now matches vim, because native insert
+  Backspace already joins lines in the browser and the old refusal made C-w/C-u inconsistent
+  with the host caret. `C-w`/`C-u` at column 1 delete the line break only; see the 2026-12-21
+  decision section at the end of this file.
 - **What survives is the happy path plus the walls that make it safe**: the insert start is
   a wall once text is typed (so a second C-w cannot reach into the document), the word
   before the insert start goes when nothing is typed (the case that makes the key useful,
@@ -2656,3 +2658,144 @@ policies report blocked. The old JS engine is not kept as a second implementatio
 Devin Desktop and Cursor use the same wasm engine through `tools/devin-payload.mjs` and
 `tools/cursor-payload.mjs`; the Devin payload's Slate gate is `[data-slate-editor]` with
 `.monaco-editor`/`.inputarea` refused (see `test/devin-payload.mjs`).
+
+
+## Replace mode decisions (2026-12-21)
+
+Replace mode has its own decision pass because vim 9.2, nvi 1.81.6, and busybox 1.38.0
+disagree on Enter, cursor movement, and deletion past the typed run. Every behavior below is
+deliberate and pinned by oracle, conformance, or unit tests; the GitHub issue is
+`edyfox/jsbarevi#1`.
+
+### Enter replaces the character under the cursor (deliberate divergence from vim and nvi)
+
+**Decision.** In replace mode Enter is a typed character: a mid-line Enter replaces the
+character under the cursor with a newline (`\n` consumes one snapshot character); at EOL or
+on an empty line it appends a newline; the cursor lands at the start of the new line;
+Backspace after Enter un-types the newline and restores the replaced character (or removes
+the appended newline). Two Enters replace two characters.
+
+**Why.** Replace mode's contract is that each typed character replaces one character. vim
+and nvi instead insert a newline and keep the character (measured on nvi 1.81.6, which is
+vim-like), while busybox replaces the character. This is a deliberate break from the
+vim/nvi majority, recorded here as our decision, not a bug. The snapshot reconstruction
+already represented `\n` as a typed character; `apply_host_edit` now compares host views so
+the extra line terminator from `from_field` no longer turns an EOL Enter into a foreign
+rewrite.
+
+**Test.** `oracle/cases/replace.json` busybox-only case, `replace-mode.json` Enter cases
+(mid-line, EOL, Enter then typing, Enter then Backspace, two Enters), unit test for EOL
+Enter through a real adapter-shaped host edit.
+
+### Wrapping across line boundaries: h/l stop; arrows, BS, Space, and C-w/C-u cross
+
+**Decision.**
+- `h` and `l` never wrap in normal, visual, or operator forms.
+- `<Left>` and `<Right>` wrap across hard line boundaries in normal/visual/operator forms.
+  They use `CaretLeft`/`CaretRight` tokens so the adapter key map no longer collapses them
+  to `h`/`l`; counts continue across the boundary.
+- `<BS>` wraps left in normal/visual/operator forms (matching vim's default `whichwrap=b,s`).
+- `<Space>` wraps right in normal/visual/operator forms (matching `whichwrap=s`).
+- Empty lines are landing spots: the first press lands on the empty line, the next continues
+  over it.
+- Insert-mode arrows wrap natively in the host; replace-mode arrow moves count as cursor
+  movement and finalize the current replace run.
+- Insert-mode `C-w`/`C-u` cross line boundaries: at column 1 they delete only the newline
+  (join the previous line and land at its end; trailing spaces on the previous line stay).
+  A second `C-w` deletes the previous word; a second `C-u` clears the previous line. The
+  insert-start wall while typed text remains is unchanged.
+- Cross-line operator and visual ranges use ordinary charwise semantics: backward exclusive
+  includes the wrapped target, visual inclusive includes both endpoints (recorded in
+  `wrapping.json`).
+
+**Why.** Native insert-mode arrow keys and Backspace already cross lines in the host, so
+keeping every motion line-local produced two caret models. `h`/`l` have no native
+counterpart and remain vi-pure; arrows/BS/Space/C-w/C-u follow their own wrapping rules.
+Keeping `h`/`l` non-wrapping cost only two extra motion arms and a token-table change.
+
+**Test.** `oracle/cases/wrap.json` (h/l stop and BS/Space wrap against vim),
+`oracle/cases/backspace.json` (BS column-1 wrap), `oracle/cases/insert-backspace.json` (C-w
+and C-u line crossing), `conformance/wrapping.json` (arrows, counts, empty lines, visual and
+operator forms), unit tests for token mapping and shift motions.
+
+### Cursor movement finalizes the replace run and starts a fresh one
+
+**Decision.** Any actual caret position change in replace mode finalizes the current
+`ReplaceSession` and starts a new one at the new caret over the current text. The old
+snapshot is dropped: Backspace cannot recover characters replaced before the move. Applies
+to arrow keys (including cross-line wrap), Home/End/PageUp/PageDown, Ctrl+arrow, mouse
+click or tap, right-click caret moves, and host edits. Failed or no-op motions, selection
+echoes, our own projection writes, and IME composition caret churn do not finalize. The
+engine exposes `hostCaretMoved(text, offset)` for adapters and adapters track
+compositionstart/compositionend so host caret syncs during IME do not split a run.
+
+**Why.** Follows measured vim: `RXY<Left>Q<BS>` gives `XYcd` (Backspace restores the `Y` the
+new run overwrote, not the original `b`), `RXY<Left><Right><BS>` gives `XYcd` (moving away
+and back already finalized), and a failed motion (`RX<Up><BS>` on one line) still restores
+`a`. Current-engine defects fixed: host caret sync used `setText` and left a stale session
+so the next typed character inserted instead of replacing; visual entry left the session
+alive.
+
+**Test.** `replace-mode.json` cursor-move cases, conformance undo-split cases, unit tests
+for `hostCaretMoved`, no-op update, and moving before typing.
+
+### Undo grouping follows vim
+
+**Decision.** A straight replace run is one undo step. A real cursor movement closes the
+current undo block and the new run opens a new one. A failed or no-op motion does not split
+undo. No custom grouping beyond vim's measured behavior.
+
+**Why.** Measured: `RXY<Right>Z<Esc>u` gives `XYcd`, `uu` gives `abcd`; `RX<Up>Q<Esc>u`
+restores `abcd` in one step.
+
+**Test.** `replace-mode.json` undo-split cases; unit test checking two undo steps after a
+host caret move.
+
+### Replace-mode BS, C-w, and C-u past the typed run are wrapping cursor movement
+
+**Decision.** Once the typed run is empty, `BS`/`C-w`/`C-u` become cursor movement and
+never delete untouched text:
+- `BS`: one insertion position left; from line start it wraps to the end of the previous
+  line.
+- `C-w`: reverse word/blank boundary (the boundary deletion would leave); from line start
+  to the end of the previous line, then to the start of the previous word.
+- `C-u`: line start; from line start to the end of the previous line, then to the start of
+  the previous line.
+- Line 1 column 1 is a no-op for all three. Movement without changing text is consumed by
+  the engine so the host default never deletes untouched text (the old engine deleted
+  characters back from the run start).
+
+**Why.** Measured vim replace behavior: `jR<BS>Z` on `one\ntwo` gives `oneZ\ntwo`,
+`jR<BS><BS>Z` gives `onZ\ntwo`, `jRXY<BS><BS><BS>Z` gives `oneZ\ntwo`,
+`jR<C-w><C-w>Z` gives `one Zwo\nthree four`, `jR<C-u><C-u>Z` gives
+`Zne two\nthree four`; line 1 column 1 cases are no-ops. This supersedes the old
+"inert" divergence.
+
+**Test.** `replace-mode.json` and `oracle/cases/replace.json` vim-only cases; unit tests
+for typed-then-past-start Backspace and C-w/C-u wrapping.
+
+### Visual mode entered from replace
+
+**Decision.** Entering visual from replace (drag, Shift+arrow, Ctrl+A, double-click, host
+selection) finalizes the current replace run, clears the replace session (badge shows
+VISUAL), and remembers the replace origin. Leaving visual:
+- Esc, bare click collapse, and host-native edits that finish the selection return to
+  REPLACE with a fresh `ReplaceSession` at the resulting cursor over the current text
+  (pre-visual snapshot is not recoverable).
+- Visual change commands `c`/`s`/`C`/`S` enter plain INSERT and drop replace (vim behavior).
+- Other engine visual commands follow vim's resulting mode (`d`/`x`/`y`/`r`/`~`/`p` return
+  to NORMAL, dropping replace).
+- Blur while visual keeps the existing rule: returns NORMAL.
+
+**Why.** Visual mode is a temporary selection on top of replace; the origin restore keeps
+replace as the mode you were in, while change commands remain explicit insert commands.
+Adapters route selection return, `_afterHostEdit`, mouseup collapse, and selectionchange
+through the engine's `visualReplaceOrigin` / `restoreReplaceFromVisual` helpers instead of
+assigning `mode` directly.
+
+**Test.** Unit tests for Esc restore, fresh-run typing, `c` to insert, `d` to normal, and
+`restoreReplaceFromVisual`; adapter selection/click paths covered by the unit surface and
+the conformance harness.
+
+Test count: see the suite output at the end of the change (oracle differential 535 match,
+0 differ; conformance fixtures 39 cases; unit 346 passed).

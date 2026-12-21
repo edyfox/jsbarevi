@@ -1,0 +1,125 @@
+{
+  "about": "Shared conformance fixtures for line-boundary wrapping (2026-12-21 decisions): h and l never wrap; arrow keys (CaretLeft/CaretRight) wrap across hard line boundaries in normal/visual/operator forms; BS wraps left; Space wraps right; counts continue across boundaries; empty lines are landing spots. h/l stop cases match vim; arrow/Space wrap cases are product decisions aligned with host-native insert caret behavior. Cross-line operator/visual ranges use ordinary charwise semantics (backward exclusive includes the wrapped target; visual inclusive includes both endpoints).",
+  "cases": [
+    {
+      "name": "wrapping: h stops at line start",
+      "input": "abc\ndef\n",
+      "keys": "j0hx",
+      "expect": {
+        "text": "abc\nef\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "wrapping: l stops at line end",
+      "input": "abc\ndef\n",
+      "keys": "$lx",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "wrapping: Left wraps to the previous line end",
+      "input": "abc\ndef\n",
+      "keys": "j0<Left>x",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "wrapping: Right wraps to the next line start",
+      "input": "abc\ndef\n",
+      "keys": "$<Right>x",
+      "expect": {
+        "text": "abc\nef\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "wrapping: BS wraps to the previous line end",
+      "input": "abc\ndef\n",
+      "keys": "j0<BS>x",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "wrapping: Space wraps to the next line start",
+      "input": "abc\ndef\n",
+      "keys": "$ x",
+      "expect": {
+        "text": "abc\nef\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "wrapping: count continues across the line boundary",
+      "input": "abc\ndef\n",
+      "keys": "j02<Left>x",
+      "expect": {
+        "text": "ac\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "wrapping: Left lands on an empty line first",
+      "input": "abc\n\ndef\n",
+      "keys": "jj0<Left>x",
+      "expect": {
+        "text": "abc\n\ndef\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "wrapping: a second Left continues over the empty line",
+      "input": "abc\n\ndef\n",
+      "keys": "jj0<Left><Left>x",
+      "expect": {
+        "text": "ab\n\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    },
+    {
+      "name": "wrapping: h does not cross an empty line",
+      "input": "abc\n\ndef\n",
+      "keys": "jj0h",
+      "expect": {
+        "text": "abc\n\ndef\n",
+        "line": 3,
+        "col": 1
+      }
+    },
+    {
+      "name": "wrapping: visual Left extends the selection across the boundary",
+      "input": "abc\ndef\n",
+      "keys": "j0v<Left>d",
+      "expect": {
+        "text": "abef\n",
+        "line": 1,
+        "col": 3
+      }
+    },
+    {
+      "name": "wrapping: d<Left> uses the wrapped target with ordinary charwise semantics",
+      "input": "abc\ndef\n",
+      "keys": "j0d<Left>",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      }
+    }
+  ]
+}

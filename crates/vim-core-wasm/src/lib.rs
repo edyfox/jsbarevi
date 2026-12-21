@@ -316,6 +316,25 @@ impl VimEngine {
         self.inner.apply_host_edit(host_text, byte_cursor);
     }
 
+    #[wasm_bindgen(js_name = hostCaretMoved)]
+    pub fn host_caret_moved(&mut self, text: &str, cursor: usize) {
+        let ensured = vim_core::buffer::ensure_eol(text);
+        let byte_cursor = utf16_to_byte(&ensured, cursor);
+        self.inner.host_caret_moved(text, byte_cursor);
+    }
+
+    #[wasm_bindgen(js_name = restoreReplaceFromVisual)]
+    pub fn restore_replace_from_visual(&mut self, cursor: usize) {
+        let text = self.inner.text().to_owned();
+        let byte_cursor = utf16_to_byte(&text, cursor);
+        self.inner.restore_replace_from_visual(byte_cursor);
+    }
+
+    #[wasm_bindgen(getter, js_name = visualReplaceOrigin)]
+    pub fn visual_replace_origin(&self) -> bool {
+        self.inner.visual_replace_origin()
+    }
+
     #[wasm_bindgen(js_name = enterVisualFromHost)]
     pub fn enter_visual_from_host(&mut self, anchor: usize, head: usize, linewise: bool) {
         let text = self.inner.text().to_owned();

@@ -228,6 +228,7 @@ pub struct Engine {
     mode: Mode,
     pending: Pending,
     visual: Option<Visual>,
+    visual_replace_origin: bool,
     insert_entry: Option<InsertEntry>,
     replace_session: Option<ReplaceSession>,
     prompt: Option<&'static str>,
@@ -272,6 +273,7 @@ impl Engine {
             mode: Mode::Normal,
             pending: Pending::default(),
             visual: None,
+            visual_replace_origin: false,
             insert_entry: None,
             replace_session: None,
             prompt: None,
@@ -495,10 +497,14 @@ impl Engine {
             self.set_text(host_text, host_cursor);
             return;
         };
+        // Adapters pass line-terminated buffer text (fromField): a value ending in a
+        // newline carries one extra newline over its host view. Compare host views so an
+        // Enter at EOL is one inserted newline, not a foreign rewrite.
+        let edited = host_text.strip_suffix('\n').unwrap_or(host_text);
         let prev = self.host_text();
-        let grown = host_text.len() as isize - prev.len() as isize;
+        let grown = edited.len() as isize - prev.len() as isize;
         if grown == 0 {
-            if host_text == prev {
+            if edited == prev {
                 self.set_text(host_text, host_cursor);
                 return;
             }
@@ -514,7 +520,7 @@ impl Engine {
             });
             return;
         }
-        let cursor = host_cursor.min(host_text.len());
+        let cursor = host_cursor.min(edited.len());
         let typed_end = session.at + session.typed.len();
         // Use the host caret, not a common-prefix length, to locate the edit: a typed
         // character equal to the one it overwrites (space over space, 't' over 'T' after)
@@ -523,14 +529,14 @@ impl Engine {
             let inserted = grown as usize;
             let ok = cursor.checked_sub(inserted).is_some_and(|start| {
                 start == typed_end
-                    && host_text.is_char_boundary(start)
-                    && host_text.is_char_boundary(cursor)
-                    && host_text.get(..start) == prev.get(..start)
-                    && host_text.get(cursor..) == prev.get(start..)
+                    && edited.is_char_boundary(start)
+                    && edited.is_char_boundary(cursor)
+                    && edited.get(..start) == prev.get(..start)
+                    && edited.get(cursor..) == prev.get(start..)
             });
             if ok {
                 let start = cursor - inserted;
-                if let Some(text) = host_text.get(start..cursor) {
+                if let Some(text) = edited.get(start..cursor) {
                     session.typed.push_str(text);
                     true
                 } else {
@@ -546,8 +552,8 @@ impl Engine {
                 end == typed_end
                     && cursor >= session.at
                     && session.typed.is_char_boundary(cursor - session.at)
-                    && host_text.get(..cursor) == prev.get(..cursor)
-                    && host_text.get(cursor..) == prev.get(end..)
+                    && edited.get(..cursor) == prev.get(..cursor)
+                    && edited.get(cursor..) == prev.get(end..)
             });
             if ok && end.is_some() {
                 session.typed.truncate(cursor - session.at);
@@ -574,7 +580,7 @@ impl Engine {
         let consumed_end = (at + consumed).min(snap.len());
         let rebuilt = format!("{}{}{}", &snap[..at], session.typed, &snap[consumed_end..]);
         self.replace_session = Some(session);
-        self.set_text(&rebuilt, host_cursor);
+        self.set_text(&b::from_field(&rebuilt), host_cursor);
         self.reset_wishes();
     }
 
@@ -602,12 +608,93 @@ impl Engine {
 
     pub fn enter_visual_from_host(&mut self, anchor: usize, head: usize, linewise: bool) {
         let max = self.text.len().saturating_sub(1);
+        let entering = !matches!(self.mode, Mode::Visual | Mode::VisualLine);
+        if entering {
+            if self.replace_session.take().is_some() {
+                self.close_undo();
+                self.insert_entry = None;
+                self.visual_replace_origin = true;
+            } else {
+                self.visual_replace_origin = false;
+            }
+        }
         self.pending = Pending::default();
         self.mode = if linewise { Mode::VisualLine } else { Mode::Visual };
         self.visual = Some(Visual { anchor: anchor.min(max) });
         self.cursor = head.min(max);
         self.stay_off_newline();
         self.reset_wishes();
+    }
+
+    pub fn visual_replace_origin(&self) -> bool {
+        self.visual_replace_origin
+    }
+
+    /// Return from visual mode to a fresh replace run at `cursor` (visual entered from replace).
+    pub fn restore_replace_from_visual(&mut self, cursor: usize) {
+        self.exit_visual_to_replace(cursor);
+    }
+
+    fn exit_visual_to_replace(&mut self, cursor: usize) {
+        let max = self.text.len().saturating_sub(1);
+        let at = cursor.min(max);
+        self.close_undo();
+        self.mode = Mode::Insert;
+        self.visual = None;
+        self.visual_replace_origin = false;
+        self.pending = Pending::default();
+        self.insert_reg_pending = false;
+        self.cursor = at;
+        let host = self.host_text();
+        self.push_undo(UndoEntry { text: self.text.clone(), cursor: at });
+        self.line_snapshot = Some(LineSnapshot {
+            line: b::line_number(&self.text, at),
+            text: b::line_text(&self.text, at),
+            col: at - b::line_start(&self.text, at),
+        });
+        self.replace_session = Some(ReplaceSession {
+            at: at.min(host.len()),
+            snap: host,
+            typed: String::new(),
+        });
+        self.insert_entry = Some(InsertEntry {
+            kind: "R".into(),
+            start: at,
+            text_before: self.text.clone(),
+            cursor_before: at,
+            count: 1,
+            ins_start: at,
+        });
+        self.reset_wishes();
+    }
+
+    /// Sync the host caret in insert mode. A real caret move (or text change) while a replace
+    /// run is active finalizes that run and starts a fresh one at the new caret; an echo or a
+    /// no-op update leaves the run alone.
+    pub fn host_caret_moved(&mut self, text: &str, cursor: usize) {
+        let old_cursor = self.cursor;
+        let old_text = self.text.clone();
+        self.set_text(text, cursor);
+        let moved = self.cursor != old_cursor || self.text != old_text;
+        if self.mode == Mode::Insert && self.replace_session.is_some() && moved {
+            self.finalize_replace_run();
+        }
+    }
+
+    fn finalize_replace_run(&mut self) {
+        self.close_undo();
+        let host = self.host_text();
+        let at = self.cursor.min(host.len());
+        self.push_undo(UndoEntry { text: self.text.clone(), cursor: at });
+        self.replace_session = Some(ReplaceSession { at, snap: host, typed: String::new() });
+        self.insert_entry = Some(InsertEntry {
+            kind: "R".into(),
+            start: at,
+            text_before: self.text.clone(),
+            cursor_before: at,
+            count: 1,
+            ins_start: at,
+        });
     }
 
     pub fn extend_visual_to_click(&mut self, click: usize, anchor: usize, head: usize) {
@@ -650,6 +737,8 @@ impl Engine {
         self.mode = Mode::Normal;
         self.pending = Pending::default();
         self.visual = None;
+        self.visual_replace_origin = false;
+        self.replace_session = None;
         self.insert_entry = None;
         self.prompt = None;
     }
@@ -659,6 +748,7 @@ impl Engine {
         self.mode = Mode::Insert;
         self.pending = Pending::default();
         self.visual = None;
+        self.visual_replace_origin = false;
         self.replace_session = None;
         self.insert_reg_pending = false;
         let text = self.text.clone();
@@ -1071,11 +1161,13 @@ impl Engine {
             "." => Some(self.repeat_change()),
             "v" => {
                 self.mode = Mode::Visual;
+                self.visual_replace_origin = false;
                 self.visual = Some(Visual { anchor: self.cursor });
                 Some(FeedResult::handled())
             }
             "V" => {
                 self.mode = Mode::VisualLine;
+                self.visual_replace_origin = false;
                 self.visual = Some(Visual { anchor: self.cursor });
                 Some(FeedResult::handled())
             }
@@ -1260,13 +1352,52 @@ fn normalize_token(tok: &str) -> Option<String> {
     Some(mapped.to_owned())
 }
 
+fn wrap_left_pos(text: &str, cur: usize) -> Option<usize> {
+    if cur == 0 {
+        return None;
+    }
+    let prev = b::prev_char(text, cur);
+    if b::char_at(text, prev) == Some('\n') {
+        let target = b::last_char_offset(text, prev);
+        if target < cur { Some(target) } else { None }
+    } else {
+        Some(prev)
+    }
+}
+
+fn wrap_right_pos(text: &str, cur: usize) -> Option<usize> {
+    let last = text.len().saturating_sub(1);
+    if b::char_at(text, cur) == Some('\n') {
+        // Cursor on an empty line: move to the next line's start (which may itself be empty).
+        let n = b::next_char(text, cur);
+        if n >= text.len() { None } else { Some(n) }
+    } else {
+        let n = b::next_char(text, cur);
+        if n > last {
+            return None;
+        }
+        if b::char_at(text, n) == Some('\n') {
+            if n == last {
+                None
+            } else {
+                let target = b::next_char(text, n);
+                if target >= text.len() { None } else { Some(target) }
+            }
+        } else {
+            Some(n)
+        }
+    }
+}
+
 fn resolve_motion_key(key: &str) -> Option<&'static str> {
     if key == "BS" {
-        return Some("h");
+        return Some("BS");
     }
     match key {
         "h" => Some("h"),
         "l" => Some("l"),
+        "CaretLeft" => Some("CaretLeft"),
+        "CaretRight" => Some("CaretRight"),
         "j" => Some("j"),
         "k" => Some("k"),
         "w" => Some("w"),
@@ -1548,6 +1679,22 @@ impl Engine {
                 }
                 Some(Motion::charwise(to))
             }
+            "CaretLeft" | "BS" => {
+                let mut to = cur;
+                for _ in 0..count {
+                    let Some(next) = wrap_left_pos(&self.text, to) else { break };
+                    to = next;
+                }
+                Some(Motion::charwise(to))
+            }
+            "CaretRight" => {
+                let mut to = cur;
+                for _ in 0..count {
+                    let Some(next) = wrap_right_pos(&self.text, to) else { break };
+                    to = next;
+                }
+                Some(Motion::charwise(to))
+            }
             "j" | "k" => {
                 let dir = if name == "j" { 1 } else { -1 };
                 Some(self.vertical(count, dir))
@@ -1688,15 +1835,10 @@ impl Engine {
                 Some(Motion::linewise(to))
             }
             " " => {
-                let last = b::last_char_offset(&self.text, cur);
                 let mut to = cur;
                 for _ in 0..count {
-                    if to < last {
-                        let n = b::next_char(&self.text, to);
-                        if n <= last {
-                            to = n;
-                        }
-                    }
+                    let Some(next) = wrap_right_pos(&self.text, to) else { break };
+                    to = next;
                 }
                 Some(Motion::charwise(to))
             }
@@ -2977,6 +3119,8 @@ impl Engine {
             col: entry - b::line_start(&text, entry),
         });
         self.mode = Mode::Insert;
+        self.visual_replace_origin = false;
+        self.replace_session = None;
         self.pending = Pending::default();
         match kind {
             "o" => {
@@ -3062,6 +3206,9 @@ impl Engine {
             }
             return FeedResult::handled();
         }
+        if key == "BS" && self.replace_session.is_some() {
+            return self.replace_backspace();
+        }
         if key == "C-w" {
             return self.insert_backspace_word();
         }
@@ -3071,19 +3218,92 @@ impl Engine {
         FeedResult::unhandled()
     }
 
+    fn replace_backspace(&mut self) -> FeedResult {
+        let Some(session) = self.replace_session.clone() else {
+            return FeedResult::unhandled();
+        };
+        if !session.typed.is_empty() {
+            let text = self.text.clone();
+            let cur = self.cursor;
+            self.push_undo(UndoEntry { text, cursor: cur });
+            let mut typed = session.typed;
+            let keep = typed.char_indices().next_back().map_or(0, |(i, _)| i);
+            typed.truncate(keep);
+            self.replace_session = Some(ReplaceSession { typed, ..session });
+            self.rebuild_replace();
+            self.set_desired_col();
+            return FeedResult { edit: true, ..FeedResult::handled() };
+        }
+        if self.cursor == 0 {
+            return FeedResult::handled();
+        }
+        let target = b::prev_char(&self.text, self.cursor);
+        self.replace_move_cursor(target)
+    }
+
+    fn replace_move_cursor(&mut self, target: usize) -> FeedResult {
+        let max = self.text.len().saturating_sub(1);
+        let at = target.min(max);
+        if at == self.cursor {
+            return FeedResult::handled();
+        }
+        self.cursor = at;
+        self.finalize_replace_run();
+        self.set_desired_col();
+        FeedResult::handled()
+    }
+
+    fn replace_word_back_target(&self) -> Option<usize> {
+        let t = &self.text;
+        let cur = self.cursor;
+        if cur == 0 {
+            return None;
+        }
+        let ls = b::line_start(t, cur);
+        let target = if cur == ls {
+            b::prev_char(t, cur)
+        } else {
+            b::word_back_floor(t, cur, false, ls)
+        };
+        if target < cur { Some(target) } else { None }
+    }
+
+    fn replace_line_back_target(&self) -> Option<usize> {
+        let t = &self.text;
+        let cur = self.cursor;
+        if cur == 0 {
+            return None;
+        }
+        let ls = b::line_start(t, cur);
+        let target = if cur == ls { b::prev_char(t, cur) } else { ls };
+        if target < cur { Some(target) } else { None }
+    }
+
     fn insert_start(&self) -> usize {
         self.insert_entry.as_ref().map_or(self.cursor, |e| e.ins_start)
     }
 
     fn insert_backspace_word(&mut self) -> FeedResult {
+        if let Some(session) = self.replace_session.clone()
+            && session.typed.is_empty()
+        {
+            let Some(target) = self.replace_word_back_target() else {
+                return FeedResult::handled();
+            };
+            return self.replace_move_cursor(target);
+        }
         let t = self.text.clone();
         let cur = self.cursor;
         let ins = self.insert_start();
-        let ls = b::line_start(&t, cur);
-        if cur == ls {
+        if cur == 0 {
             return FeedResult::handled();
         }
-        let mut from = b::word_back_floor(&t, cur, false, ls);
+        let ls = b::line_start(&t, cur);
+        let mut from = if cur == ls {
+            b::prev_char(&t, cur)
+        } else {
+            b::word_back_floor(&t, cur, false, ls)
+        };
         if from < ins && cur > ins {
             from = ins.max(ls);
         }
@@ -3094,10 +3314,30 @@ impl Engine {
     }
 
     fn insert_backspace_line(&mut self) -> FeedResult {
+        if let Some(session) = self.replace_session.clone()
+            && session.typed.is_empty()
+        {
+            let Some(target) = self.replace_line_back_target() else {
+                return FeedResult::handled();
+            };
+            return self.replace_move_cursor(target);
+        }
         let cur = self.cursor;
         let ins = self.insert_start();
+        if cur == 0 {
+            return FeedResult::handled();
+        }
         let ls = b::line_start(&self.text, cur);
-        let stop = if cur > ins { ins.max(ls) } else { ls };
+        let mut stop = if cur == ls {
+            b::prev_char(&self.text, cur)
+        } else if cur > ins {
+            ins.max(ls)
+        } else {
+            ls
+        };
+        if stop < ins && cur > ins {
+            stop = ins.max(ls);
+        }
         if stop >= cur {
             return FeedResult::handled();
         }
@@ -3146,7 +3386,7 @@ impl Engine {
         let end = (at + consumed).min(session.snap.len());
         let rebuilt = format!("{}{}{}", &session.snap[..at], session.typed, &session.snap[end..]);
         let cursor = at + session.typed.len();
-        self.set_text(&rebuilt, cursor);
+        self.set_text(&b::from_field(&rebuilt), cursor);
     }
 
     fn insert_register(&mut self, name: &str) -> FeedResult {
@@ -3291,6 +3531,7 @@ impl Engine {
         self.cursor = from.min(self.text.len().saturating_sub(1));
         self.mode = Mode::Normal;
         self.visual = None;
+        self.visual_replace_origin = false;
         self.pending = Pending::default();
         self.set_desired_col();
         FeedResult { edit: true, ..FeedResult::handled() }
@@ -3298,14 +3539,21 @@ impl Engine {
 
     fn visual_key(&mut self, key: &str) -> FeedResult {
         if key == "Esc" {
+            if self.visual_replace_origin {
+                let cur = self.cursor;
+                self.exit_visual_to_replace(cur);
+                return FeedResult::handled();
+            }
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             self.pending = Pending::default();
             return FeedResult::handled();
         }
         if key == "v" && self.mode == Mode::Visual {
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             return FeedResult::handled();
         }
         if self.pending.text_obj.is_none() && self.pending.awaiting.as_deref() == Some("register") {
@@ -3318,6 +3566,7 @@ impl Engine {
         if key == "V" && self.mode == Mode::VisualLine {
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             return FeedResult::handled();
         }
         if key == "v" {
@@ -3370,6 +3619,7 @@ impl Engine {
                 let (from, to, _) = self.visual_range();
                 self.mode = Mode::Normal;
                 self.visual = None;
+                self.visual_replace_origin = false;
                 self.pending = Pending::default();
                 return self.apply_case_range("g?", from, to);
             }
@@ -3416,6 +3666,7 @@ impl Engine {
             let res = self.shift_lines(from, to, key == ">");
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             return res;
         }
         if let Some(op) = match key {
@@ -3428,6 +3679,7 @@ impl Engine {
             let reg = self.pending.reg.clone();
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             self.pending = Pending::default();
             let res = self.apply_operator_range(op, from, to, linewise, true, false, reg.as_deref(), false, Some(from));
             if op == "y" {
@@ -3448,6 +3700,7 @@ impl Engine {
             let (from, to, _) = self.visual_range();
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             self.pending = Pending::default();
             return self.apply_case_range(op, from, to);
         }
@@ -3468,6 +3721,7 @@ impl Engine {
             }
             self.mode = Mode::Normal;
             self.visual = None;
+            self.visual_replace_origin = false;
             let Some(join_at) = join_at else {
                 self.cursor = from.min(self.text.len().saturating_sub(1));
                 return FeedResult::handled();
@@ -3479,6 +3733,7 @@ impl Engine {
         }
         if key == "p" || key == "P" {
             let (from, to, linewise) = self.visual_range();
+            self.visual_replace_origin = false;
             let _ = self.apply_operator_range("d", from, to, linewise, true, false, None, false, None);
             return self.put(1, false);
         }
@@ -3526,6 +3781,7 @@ impl Engine {
                 }
                 self.mode = Mode::Normal;
                 self.visual = None;
+                self.visual_replace_origin = false;
                 self.pending = Pending::default();
                 self.apply_operator_range("d", from, to, linewise, true, false, None, false, Some(from))
             }
@@ -3546,6 +3802,7 @@ impl Engine {
                 self.set_text_raw(&out, from);
                 self.mode = Mode::Normal;
                 self.visual = None;
+                self.visual_replace_origin = false;
                 self.pending = Pending::default();
                 self.cursor = from.saturating_add(insert.len()).saturating_sub(1).min(self.text.len().saturating_sub(1));
                 self.note_change(Change::Put { count: 1, before: false });

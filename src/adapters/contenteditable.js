@@ -156,6 +156,7 @@ export class ContenteditableAdapter {
     this._reasserts = [];
     this._projectionOff = false;
     this._mouseDown = false;
+    this._composing = false;
     this._beforeClick = null;
     this._typing = false;
     // The mode to come back in after a blur (see focus-mode.js).
@@ -176,6 +177,8 @@ export class ContenteditableAdapter {
       // runs after it. Capture on the document always runs first.
       keydown: (e) => this._onKeydown(e),
       input: (e) => this._onInput(e),      // the inputType decides host-deletion handling
+      compositionstart: () => { this._composing = true; },
+      compositionend: () => { this._composing = false; },
       // Some hosts perform a native Cut/Paste themselves and fire NO `input` for it
       // (Google Keep, measured 2026-11-24: `cut` fires, `beforeinput`/`input` never do).
       // Without a signal the engine stays in visual and keeps projecting a range whose
@@ -203,6 +206,8 @@ export class ContenteditableAdapter {
     // mean every key twice, and `d` twice is `dd`).
     if (!opts.keysDispatchedByHost) window.addEventListener("keydown", this._bound.keydown, true);
     el.addEventListener("input", this._bound.input);
+    el.addEventListener("compositionstart", this._bound.compositionstart);
+    el.addEventListener("compositionend", this._bound.compositionend);
     el.addEventListener("cut", this._bound.cut);
     el.addEventListener("paste", this._bound.paste);
     el.addEventListener("contextmenu", this._bound.contextmenu);
@@ -237,6 +242,8 @@ export class ContenteditableAdapter {
     clearTimeout(this._verifyTimer);
     if (!this._keysDispatchedByHost) window.removeEventListener("keydown", this._bound.keydown, true);
     this.el.removeEventListener("input", this._bound.input);
+    this.el.removeEventListener("compositionstart", this._bound.compositionstart);
+    this.el.removeEventListener("compositionend", this._bound.compositionend);
     this.el.removeEventListener("cut", this._bound.cut);
     this.el.removeEventListener("paste", this._bound.paste);
     this.el.removeEventListener("contextmenu", this._bound.contextmenu);
@@ -356,9 +363,15 @@ export class ContenteditableAdapter {
     const after = this.engine.hostText;
     let began = 0;
     while (began < before.length && began < after.length && before[began] === after[began]) began++;
+    const fromReplace = this.engine.visualReplaceOrigin;
     this.engine.recordHostEdit(fromField(before), began);
-    this.engine.mode = this._selectionReturn || Mode.NORMAL;
-    this.engine.visual = null;
+    if (fromReplace) {
+      this._selectionReturn = null;
+      this.engine.restoreReplaceFromVisual(this.engine.cursor);
+    } else {
+      this.engine.mode = this._selectionReturn || Mode.NORMAL;
+      this.engine.visual = null;
+    }
     return true;
   }
 
@@ -460,6 +473,7 @@ export class ContenteditableAdapter {
       return;
     }
     if (this._draining) return;
+    if (this._composing) return;
     // `deleteRange` sets a REAL range as the edit primitive, and Chrome reports
     // selectionchange for it asynchronously — after the edit returned. Without this guard
     // the adapter reads its own edit selection as "the user selected this" and switches
@@ -489,8 +503,9 @@ export class ContenteditableAdapter {
         if (this.engine.mode === Mode.VISUAL && !this._projectionOff) { this._reassert(); return; }
       }
       if (this.engine.mode === Mode.INSERT) {
-        // While inserting, the host's insertion point IS the model.
-        this.engine.setText(fromField(this.driver.read(this.el)), sel.focus);
+        // While inserting, the host's insertion point IS the model. In replace mode a real
+        // caret move finalizes the run and starts a fresh one at the new caret.
+        this.engine.hostCaretMoved(fromField(this.driver.read(this.el)), sel.focus);
         this._lastText = this.engine.hostText;
         return;
       }
@@ -532,8 +547,12 @@ export class ContenteditableAdapter {
     if (this.engine.mode !== Mode.VISUAL && this.engine.mode !== Mode.VISUAL_LINE) {
       const atom = this.driver.atomCovering?.(this.el, Math.min(sel.anchor, sel.focus), Math.max(sel.anchor, sel.focus));
       if (atom) {
-        if (dom !== this.engine.hostText) this.engine.setText(fromField(dom), Math.min(atom.start, dom.length));
-        this.engine.setCursorFromHost(Math.min(atom.start, dom.length));
+        if (this.engine.mode === Mode.INSERT) {
+          this.engine.hostCaretMoved(fromField(dom), Math.min(atom.start, dom.length));
+        } else {
+          if (dom !== this.engine.hostText) this.engine.setText(fromField(dom), Math.min(atom.start, dom.length));
+          this.engine.setCursorFromHost(Math.min(atom.start, dom.length));
+        }
         this._lastText = dom;
         // Deliberately NOT written back: the host already has this cell selected, and answering its
         // own selection with another one is the loop that cost 0.10.8. Marking it expected makes the
@@ -625,7 +644,7 @@ export class ContenteditableAdapter {
       if (this.engine.mode === Mode.INSERT && sel.collapsed) {
         // A click while inserting: the host's insertion point is the model. A drag is a
         // selection, and a selection means visual mode in every mode.
-        this.engine.setText(fromField(this._lastText), sel.focus);
+        this.engine.hostCaretMoved(fromField(this._lastText), sel.focus);
         this._emitMode();
         return;
       }
@@ -650,11 +669,18 @@ export class ContenteditableAdapter {
         this.engine.enterVisualFromHost(a, h);
       } else {
         // A bare click ends visual mode (vim's rule, mouse.c:769).
-        if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
-          this.engine.mode = Mode.NORMAL;
-          this.engine.visual = null;
+        const fromReplace = (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE)
+          && this.engine.visualReplaceOrigin;
+        if (fromReplace) {
+          this._selectionReturn = null;
+          this.engine.restoreReplaceFromVisual(sel.focus);
+        } else {
+          if (this.engine.mode === Mode.VISUAL || this.engine.mode === Mode.VISUAL_LINE) {
+            this.engine.mode = Mode.NORMAL;
+            this.engine.visual = null;
+          }
+          this.engine.setCursorFromHost(sel.focus);
         }
-        this.engine.setCursorFromHost(sel.focus);
       }
       // A CLICK IS NOT AN EDIT (2026-12-11). This used to `_commit()`, which writes the
       // engine's buffer into the document — so a click after the host had cleared its

@@ -1,5 +1,5 @@
 {
-  "about": "`<BS>` in normal and visual mode is vim's `h`: it moves the caret LEFT and deletes nothing. Reported 2026-11-30 as a basic breakage — normal mode DELETED a character, because `BS` was unmapped in `_resolveMotionKey`, normal mode returned `{handled:false}`, and the BROWSER performed its own Backspace. The keystroke differential hid it: the test driver only performs host typing in INSERT mode, so an unhandled key looked like a no-op instead of a delete (the adapter-level guard for that is in test/unit.mjs, which asserts the key is HANDLED). Cases are pinned from vim 9.2 and re-checked live by test/differential.mjs. The one deliberate divergence — vim's default 'whichwrap' lets <BS> wrap to the previous line's last character at column 1 — is the last case here, marked noDifferential: this engine has no wrapping motions (`h`, `<Space>`, `C.left` all stop at the line boundary).",
+  "about": "`<BS>` in normal and visual mode is vim's `h` (a caret-left that deletes nothing), EXCEPT that <BS> wraps across line boundaries per vim's default 'whichwrap=b,s' while h and l stop at the line boundary. Reported 2026-11-30 as a basic breakage: normal mode DELETED a character because BS was unmapped in _resolveMotionKey and the browser performed it. Cases are pinned from vim 9.2 and re-checked live by test/differential.mjs. The wrap case at column 1 runs vim-only: busybox and nvi stop at line start, while vim wraps to the previous line's last character. Arrows also wrap across line boundaries (product decision matching host-native insert arrows); `<Space>` wraps forward per 'whichwrap=s'; h and l never wrap.",
   "cases": [
     {
       "name": "BS is a caret-left: it moves and deletes nothing",
@@ -58,11 +58,11 @@
       "engines": ["vim"]
     },
     {
-      "name": "BS at column 1 is a no-op like h — vim would wrap (documented divergence: no wrapping motions)",
+      "name": "BS at column 1 wraps to the previous line's last character",
       "input": "abc\ndef\n",
       "keys": "j<BS>",
-      "noDifferential": true,
-      "expect": { "text": "abc\ndef", "line": 2, "col": 1 }
+      "expect": { "text": "abc\ndef", "line": 1, "col": 3 },
+      "engines": ["vim"]
     }
   ]
 }

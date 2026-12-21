@@ -115,11 +115,16 @@ fn drive(engine: &mut Engine, keys: &str) {
         if key == "CaretLeft" || key == "CaretRight" {
             let dir: i32 = if key == "CaretLeft" { -1 } else { 1 };
             if engine.mode() == Mode::Insert {
+                let host = engine.host_text();
                 let cur = engine.cursor();
-                let target = if dir < 0 { prev_boundary(engine.text(), cur) } else { b::next_char(engine.text(), cur) };
-                engine.set_cursor_from_host(target);
+                let target = if dir < 0 {
+                    prev_boundary(&host, cur)
+                } else {
+                    b::next_char(&host, cur).min(host.len())
+                };
+                engine.host_caret_moved(&host, target);
             } else {
-                engine.feed(if dir < 0 { "h" } else { "l" });
+                engine.feed(&key);
             }
             continue;
         }

@@ -1,0 +1,70 @@
+{
+  "about": "Line-boundary wrapping (2026-12-21 decisions). h and l never wrap (vim default agrees). BS wraps to the previous line's last character and Space wraps forward to the next line's start, matching vim's default whichwrap=b,s. Arrow keys are a product extension: normal-mode arrows wrap across hard line boundaries to match host-native insert caret behavior; vim default arrows do not wrap, so arrow cases are pinned in the engine conformance fixtures and unit tests rather than compared against vim.",
+  "cases": [
+    {
+      "name": "h stops at column 1",
+      "input": "abc\ndef\n",
+      "keys": "j0hx",
+      "expect": {
+        "text": "abc\nef\n",
+        "line": 2,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "l stops at the last character",
+      "input": "abc\ndef\n",
+      "keys": "$lx",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "BS at column 1 wraps to the previous line's last character",
+      "input": "abc\ndef\n",
+      "keys": "j0<BS>x",
+      "expect": {
+        "text": "ab\ndef\n",
+        "line": 1,
+        "col": 2
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "Space at end of line wraps to the next line's first character",
+      "input": "abc\ndef\n",
+      "keys": "$ x",
+      "expect": {
+        "text": "abc\nef\n",
+        "line": 2,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "BS crosses an empty line after landing on it",
+      "input": "abc\n\ndef\n",
+      "keys": "jj0<BS>x",
+      "expect": {
+        "text": "abc\n\ndef\n",
+        "line": 2,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    }
+  ]
+}

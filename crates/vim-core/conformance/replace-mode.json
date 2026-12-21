@@ -1,5 +1,5 @@
 {
-  "about": "Shared conformance fixtures for the canonical engine. Both the Rust conformance runner (crates/vim-core/tests/conformance.rs) and the JS/wasm harness (test/run-engine-tests.mjs) run this exact file. Replace-mode cases pin the 2026-12-21 behaviour (caret-tracked host edits, 15 Backspaces restore at caret 0, multibyte consumption/cursors) without changing replace semantics.",
+  "about": "Shared conformance fixtures for the canonical engine. Both the Rust conformance runner (crates/vim-core/tests/conformance.rs) and the JS/wasm harness (test/run-engine-tests.mjs) run this exact file. Replace-mode cases pin the 2026-12-21 decisions: Enter replaces the char under the cursor with a newline (deliberate busybox divergence), cursor movement finalizes the run and starts a fresh one (undo splits), BS/C-w/C-u past the typed run become wrapping cursor movement, and visual-origin/IME/echo rules live in unit tests.",
   "cases": [
     {
       "name": "replace: THIS IS A TEST. stays aligned when typed chars equal overwritten chars",
@@ -47,6 +47,206 @@
       "keys": "Ré中<BS><BS><Esc>",
       "expect": {
         "text": "hello world\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Enter replaces the character under the cursor with a newline",
+      "input": "abcd\n",
+      "keys": "lR<CR><Esc>",
+      "expect": {
+        "text": "a\ncd\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Enter then typing keeps replacing on the next line",
+      "input": "abcd\n",
+      "keys": "lR<CR>X<Esc>",
+      "expect": {
+        "text": "a\nXd\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Backspace after Enter restores the replaced character",
+      "input": "abcd\n",
+      "keys": "lR<CR><BS><Esc>",
+      "expect": {
+        "text": "abcd\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: two Enters replace two characters",
+      "input": "abcd\n",
+      "keys": "lR<CR><CR><Esc>",
+      "expect": {
+        "text": "a\n\nd\n",
+        "line": 3,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Enter at EOL appends a newline",
+      "input": "abc\n",
+      "keys": "R<Right><Right><Right><CR><Esc>",
+      "expect": {
+        "text": "abc\n\n",
+        "line": 2,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: cursor movement finalizes the run and starts a fresh one",
+      "input": "abcd\n",
+      "keys": "RXY<Left>Q<BS><Esc>",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: moving away and back does not preserve the old run",
+      "input": "abcd\n",
+      "keys": "RXY<Left><Right><BS><Esc>",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: undo splits at a cursor move",
+      "input": "abcd\n",
+      "keys": "RXY<Right>Z<Esc>u",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 4
+      }
+    },
+    {
+      "name": "replace: undo twice restores before the cursor move",
+      "input": "abcd\n",
+      "keys": "RXY<Right>Z<Esc>uu",
+      "expect": {
+        "text": "abcd\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Backspace past the run moves left without deleting",
+      "input": "abcd\n",
+      "keys": "llR<BS><Esc>",
+      "expect": {
+        "text": "abcd\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Backspace past the run wraps to the previous line",
+      "input": "one\ntwo\n",
+      "keys": "jR<BS>Z<Esc>",
+      "expect": {
+        "text": "oneZ\ntwo\n",
+        "line": 1,
+        "col": 4
+      }
+    },
+    {
+      "name": "replace: second Backspace past the run continues left on the previous line",
+      "input": "one\ntwo\n",
+      "keys": "jR<BS><BS>Z<Esc>",
+      "expect": {
+        "text": "onZ\ntwo\n",
+        "line": 1,
+        "col": 3
+      }
+    },
+    {
+      "name": "replace: Backspace restores typed chars before moving past the start",
+      "input": "one\ntwo\n",
+      "keys": "jRXY<BS><BS><BS>Z<Esc>",
+      "expect": {
+        "text": "oneZ\ntwo\n",
+        "line": 1,
+        "col": 4
+      }
+    },
+    {
+      "name": "replace: C-w past the run moves to the previous line end",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-w>Z<Esc>",
+      "expect": {
+        "text": "one twoZ\nthree four\n",
+        "line": 1,
+        "col": 8
+      }
+    },
+    {
+      "name": "replace: second C-w past the run moves to the previous word start",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-w><C-w>Z<Esc>",
+      "expect": {
+        "text": "one Zwo\nthree four\n",
+        "line": 1,
+        "col": 5
+      }
+    },
+    {
+      "name": "replace: C-u past the run moves to the previous line end",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-u>Z<Esc>",
+      "expect": {
+        "text": "one twoZ\nthree four\n",
+        "line": 1,
+        "col": 8
+      }
+    },
+    {
+      "name": "replace: second C-u moves to the previous line start",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-u><C-u>Z<Esc>",
+      "expect": {
+        "text": "Zne two\nthree four\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: Backspace at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<BS>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: C-w at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<C-w>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
+        "line": 1,
+        "col": 1
+      }
+    },
+    {
+      "name": "replace: C-u at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<C-u>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
         "line": 1,
         "col": 1
       }

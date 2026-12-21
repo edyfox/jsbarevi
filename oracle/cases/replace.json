@@ -1,5 +1,5 @@
 {
-  "about": "Replace mode (R): typing overwrites instead of inserting, Backspace puts the replaced character back, and typing past the end of the line appends. Measured 2026-11-13: vim, busybox and nvi agree on all of it, except the undo case - busybox's per-operation undo leaves only the last piece (same deviation as oracle/cases/undo.json), so that case is vim+nvi. The engine implements R through the host: the browser inserts, so the text that was overwritten is reconstructed from a snapshot taken when R was pressed (Engine.applyHostEdit).",
+  "about": "Replace mode (R): typing overwrites instead of inserting, Backspace puts the replaced character back, and typing past the end of the line appends. Measured 2026-11-13: vim, busybox and nvi agree on overwriting, Backspace restore, and appending past EOL, except the undo case (busybox's per-operation undo leaves only the last piece). DELIBERATE DIVERGENCE 2026-12-21: Enter in replace mode follows busybox and replaces the character under the cursor with a newline (vim and nvi insert a newline and keep the character, measured on nvi 1.81.6); recorded as busybox-only case and in docs/DECISIONS.md. Cursor movement finalizes the run and starts a fresh one; BS/C-w/C-u past the typed run become wrapping cursor movement per vim (cases are vim-only because busybox is broken there and nvi does not wrap). The engine implements R through the host: the browser inserts, so the text that was overwritten is reconstructed from a snapshot taken when R was pressed (Engine.applyHostEdit).",
   "cases": [
     {
       "name": "R overwrites the characters under the cursor",
@@ -171,6 +171,200 @@
         "line": 1,
         "col": 3
       }
+    },
+    {
+      "name": "replace mode: Enter replaces the character under the cursor with a newline (deliberate busybox divergence; vim/nvi keep the char)",
+      "input": "abcd\n",
+      "keys": "lR<CR><Esc>",
+      "expect": {
+        "text": "a\ncd\n"
+      },
+      "engines": [
+        "busybox"
+      ],
+      "noDifferential": true
+    },
+    {
+      "name": "replace: cursor movement finalizes the run and starts a fresh one",
+      "input": "abcd\n",
+      "keys": "RXY<Left>Q<BS><Esc>",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: moving away and back does not preserve the old run",
+      "input": "abcd\n",
+      "keys": "RXY<Left><Right><BS><Esc>",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: undo splits at a cursor move",
+      "input": "abcd\n",
+      "keys": "RXY<Right>Z<Esc>u",
+      "expect": {
+        "text": "XYcd\n",
+        "line": 1,
+        "col": 4
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: undo twice restores before the cursor move",
+      "input": "abcd\n",
+      "keys": "RXY<Right>Z<Esc>uu",
+      "expect": {
+        "text": "abcd\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: Backspace past the run wraps to the previous line",
+      "input": "one\ntwo\n",
+      "keys": "jR<BS>Z<Esc>",
+      "expect": {
+        "text": "oneZ\ntwo\n",
+        "line": 1,
+        "col": 4
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: second Backspace past the run continues left on the previous line",
+      "input": "one\ntwo\n",
+      "keys": "jR<BS><BS>Z<Esc>",
+      "expect": {
+        "text": "onZ\ntwo\n",
+        "line": 1,
+        "col": 3
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: Backspace restores typed chars before moving past the start",
+      "input": "one\ntwo\n",
+      "keys": "jRXY<BS><BS><BS>Z<Esc>",
+      "expect": {
+        "text": "oneZ\ntwo\n",
+        "line": 1,
+        "col": 4
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: C-w past the run moves to the previous line end",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-w>Z<Esc>",
+      "expect": {
+        "text": "one twoZ\nthree four\n",
+        "line": 1,
+        "col": 8
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: second C-w past the run moves to the previous word start",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-w><C-w>Z<Esc>",
+      "expect": {
+        "text": "one Zwo\nthree four\n",
+        "line": 1,
+        "col": 5
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: C-u past the run moves to the previous line end",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-u>Z<Esc>",
+      "expect": {
+        "text": "one twoZ\nthree four\n",
+        "line": 1,
+        "col": 8
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: second C-u moves to the previous line start",
+      "input": "one two\nthree four\n",
+      "keys": "jR<C-u><C-u>Z<Esc>",
+      "expect": {
+        "text": "Zne two\nthree four\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: Backspace at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<BS>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: C-w at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<C-w>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "replace: C-u at line 1 column 1 is a no-op",
+      "input": "abc\n",
+      "keys": "R<C-u>Z<Esc>",
+      "expect": {
+        "text": "Zbc\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
     }
   ]
 }

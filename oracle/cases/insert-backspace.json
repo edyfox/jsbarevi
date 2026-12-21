@@ -1,5 +1,5 @@
 {
-  "about": "Insert-mode C-w and C-u. Two rules here are not guessable from the documentation and were measured before the engine was written: C-w's scan never crosses a line start, and the insert start becomes a wall as soon as anything is typed. vim's LINE JOIN at column 1 is deliberately NOT implemented (docs/ENGINE.md, \"what is deliberately not covered\"), so no case here presses C-w or C-u at column 1 with a line above. Caret keys are included because the HOST owns the caret in insert mode (<Left>/<Right> move it, the adapter syncs it), so C-w/C-u must behave sanely after one. Each case is Esc-terminated so vim reports a normal-mode position - inside insert mode vim's col('.') is the insertion offset, which is one more than the character under the cursor.",
+  "about": "Insert-mode C-w and C-u. Two rules here are not guessable from the documentation and were measured before the engine was written: C-w's scan never crosses a line start, and the insert start becomes a wall as soon as anything is typed. 2026-12-21: the line-join divergence was dropped; C-w and C-u now cross line boundaries and delete the line break at column 1, matching measured vim (C-w at column 1 deletes only the newline and lands at the end of the previous line; C-u does the same and a second C-u clears the previous line). Caret keys are included because the HOST owns the caret in insert mode (<Left>/<Right> move it, the adapter syncs it), so C-w/C-u must behave sanely after one. Each case is Esc-terminated so vim reports a normal-mode position - inside insert mode vim's col('.') is the insertion offset, which is one more than the character under the cursor.",
   "cases": [
     {
       "name": "C-w deletes the word before the cursor",
@@ -572,6 +572,97 @@
         "line": 2,
         "col": 4
       }
+    },
+    {
+      "name": "C-w at column 1 joins the previous line (deletes the newline)",
+      "input": "one two\nthree four\n",
+      "keys": "ji<C-w>Z<Esc>",
+      "expect": {
+        "text": "one twoZthree four\n",
+        "line": 1,
+        "col": 8
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "C-u at column 1 joins the previous line",
+      "input": "one two\nthree four\n",
+      "keys": "ji<C-u>Z<Esc>",
+      "expect": {
+        "text": "one twoZthree four\n",
+        "line": 1,
+        "col": 8
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "two C-w at column 1 delete the break then the previous word",
+      "input": "one two\nthree four\n",
+      "keys": "ji<C-w><C-w>Z<Esc>",
+      "expect": {
+        "text": "one Zthree four\n",
+        "line": 1,
+        "col": 5
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "two C-u at column 1 clear the previous line",
+      "input": "one two\nthree four\n",
+      "keys": "ji<C-u><C-u>Z<Esc>",
+      "expect": {
+        "text": "Zthree four\n",
+        "line": 1,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "C-w mid-line deletes the word on the current line",
+      "input": "one two\nthree four\n",
+      "keys": "jlli<C-w>Z<Esc>",
+      "expect": {
+        "text": "one two\nZree four\n",
+        "line": 2,
+        "col": 1
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "C-w then C-w at column 1 deletes the word then joins",
+      "input": "one two\nthree four\n",
+      "keys": "jlli<C-w><C-w>Z<Esc>",
+      "expect": {
+        "text": "one twoZree four\n",
+        "line": 1,
+        "col": 8
+      },
+      "engines": [
+        "vim"
+      ]
+    },
+    {
+      "name": "C-w at column 1 keeps trailing spaces on the previous line",
+      "input": "one   \ntwo\n",
+      "keys": "ji<C-w>Z<Esc>",
+      "expect": {
+        "text": "one   Ztwo\n",
+        "line": 1,
+        "col": 7
+      },
+      "engines": [
+        "vim"
+      ]
     }
   ]
 }
