@@ -25,7 +25,7 @@ npm run icons         # regenerate the icon set
 
 ## Why a build step when `src/` has none
 
-Two hard constraints, one artefact:
+Two hard constraints, one artifact:
 
 1. **A content script cannot use `import`.** Chrome loads it as a classic script.
    Loading an ES module into a page would mean `chrome.scripting` with
@@ -94,7 +94,7 @@ Written down because both cost an install to find:
 Everything vi paints — the mode badge, the status line, the command line, the block
 caret, the visual selection — sits **on top of** the host page. The palette was tuned
 for a dark editor, which is where the first hosts lived, and on a white document a
-35 %-alpha light-green caret is simply not findable. The page's own colours are not
+35 %-alpha light-green caret is simply not findable. The page's own colors are not
 ours to change, so the palette adapts instead.
 
 - **Two palettes, one set of CSS custom properties** (`src/adapters/theme.js`):
@@ -106,7 +106,7 @@ ours to change, so the palette adapts instead.
   ancestor that actually paints a background, because a dark composer on a light page
   (Lark in light mode, a code editor in a light app) is still a dark surface.
   `prefers-color-scheme` is only the tie-break when nothing paints, and a background
-  *image* stops the walk — its colour is unknowable, and guessing could invert a light
+  *image* stops the walk — its color is unknowable, and guessing could invert a light
   chip onto a dark photo.
 - **The switch point is contrast, not taste.** Text goes dark when dark text has the
   better contrast ratio against that background, which puts the boundary at relative
@@ -120,7 +120,7 @@ ours to change, so the palette adapts instead.
   the field or an ancestor — the escape hatch for a shell whose real background we
   cannot read (a canvas, a painted gradient).
 
-`npm test` asserts the detection boundary and that **every** text colour in **both**
+`npm test` asserts the detection boundary and that **every** text color in **both**
 palettes clears 4.5:1 against its own chip; `npm run test:e2e` flips the fixture from
 dark to light and checks the chip, caret and ring change without a reload, and that
 the `data-jsbarevi-theme` override wins.
@@ -207,7 +207,7 @@ re-derived — that project solved this across six hosts:
 ### Escape must not leave the field
 
 A site's Escape handler usually means "leave this input", and it implements that with
-`el.blur()` — a function call, which `preventDefault()` cannot cancel. Two defences,
+`el.blur()` — a function call, which `preventDefault()` cannot cancel. Two defenses,
 both needed:
 
 A host has two shapes for "Escape leaves the input", and they need different answers:
@@ -223,7 +223,7 @@ A host has two shapes for "Escape leaves the input", and they need different ans
   set a timestamp the window respects). Attempt-capped at three, so a host with a focus
   loop cannot turn it into a fight, and a `console.info` names whatever took the focus.
 
-### The third defence: the keyup, and the focus loss itself
+### The third defense: the keyup, and the focus loss itself
 
 Two more mechanisms, both **ported from Input Vim**, and both are what make this work
 next to another key-binding extension (Vimium binds Escape on the same pages):
@@ -243,7 +243,7 @@ Every decision in that handler runs **after focus settles** (`requestAnimationFr
 because inside `focusout` `document.activeElement` is still the old node — deciding there
 stole focus from the element the user had just moved to.
 
-Both sit under the same first defence:
+Both sit under the same first defense:
 
 1. **Capture on the document at `document_start`** (the content script runs before the
    page's own scripts), so a consumed Escape never reaches the host's handler.
@@ -252,7 +252,7 @@ Both sit under the same first defence:
    from page code is ignored. It has to be the page's world — a content script's
    isolated world has its own `HTMLElement.prototype` and patching it changes nothing
    for the site. The marker is removed on `destroy()`, so a site the user turned the
-   extension off for keeps its normal behaviour.
+   extension off for keeps its normal behavior.
 
 Three things that are ours, not the reference's:
 
@@ -461,19 +461,17 @@ releases so far.
 | release | commit | artifact | status | notes |
 |---|---|---|---|---|
 | `v0.5.0` | `7921fc2` | `jsbarevi-0.5.0.zip` | superseded | first Store upload |
-| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behaviour, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
+| `v0.6.1` | `65da41e` | `jsbarevi-0.6.1.zip` | **❌ KNOWN BROKEN — do not ship** | native-selection behavior, and **Escape never reached NORMAL**: the field stayed in INSERT forever, so the whole vi surface was unreachable. A host that blurred the field first made our focus-reclaim restore INSERT — fixed by `4f5d9df` (`v0.6.17`) and `d689cc0` (`v0.6.19`). It sat in the Store for weeks with nothing recording it; the release gate and the smoke list exist because of it |
 | `v0.7.0` | `41d067d` | `jsbarevi-0.7.0.zip` — 81,092 B, sha256 `7d6e5355…` | **✅ LIVE since 2026-11-30** — verified by `npm run store:version` (live CRX reports `0.7.0+41d067d`, sha256 `c757a88c…`) | Backspace, `o`/`O` paragraphs, Keep undo + repaint, email inputs, documented host boundary |
-| `v0.7.1` | `db93e83` | `jsbarevi-0.7.1.zip` — 81,924 B, sha256 `1a29d003…8e2a9c` | **✅ LIVE — verified 2026-12-13 by `npm run store:version`:** the published CRX reports `0.7.1+db93e83`, 85,464 B, sha256 `dbdb7f3d90fc…7f5f35`. (This row said "in review" for twelve days after it cleared; the check is the record, not the upload confirmation.) The flip is not a thing anyone waits on: `_local/bin/jsbarevi-store-check` polls the published CRX every 6 h and, on `0.7.1+db93e83`, writes `_local/state/jsbarevi/release-0.7.1_db93e83-live.md` and sends one Lark ping. The row itself still flips by hand, from that record | Escape no longer sends the cursor to column 0 in a composer that re-renders while blurred (OpenCode web). The focus guard now hands back the caret with the focus. Gate: all seven steps passed, including the extracted zip in Chrome |
-| `v0.9.0` | `5b1252e` | `jsbarevi-0.9.0.zip` — 89,836 B, sha256 `e5c6bd87…1ae36e` | **✅ LIVE — verified 2026-12-21 by `npm run store:version`:** the published CRX reports `0.9.0+5b1252e`, 93,393 B, sha256 `8efb4818…4c23df`. The release gate passed all six steps, including the EXTRACTED zip in Chrome. The watcher now expects `1.0.0+b43f08b` | The engine grew up behind the extension: an @mention is ONE character in the buffer and is mapped both ways (never written back as text), the empty-state hint and an empty composer's padding are not content, a structural break applies through the host's own `{type:"doReturnKey"}` (so `o` at the end of a note keeps the field), a field the host replaces or DISPOSES is released (`isLive` asks the zone state), and `:q` scrubs the buffer's placeholder out before handing the field back. Users come from `0.7.1`, so this is their first build with any of it |
+| `v0.7.1` | `db93e83` | `jsbarevi-0.7.1.zip` — 81,924 B, sha256 `1a29d003…8e2a9c` | **✅ LIVE — verified 2026-12-13 by `npm run store:version`:** the published CRX reports `0.7.1+db93e83`, 85,464 B, sha256 `dbdb7f3d90fc…7f5f35`. (This row said "in review" for twelve days after it cleared; the check is the record, not the upload confirmation.) The flip is not a thing anyone waits on: `npm run store:version` reads the published CRX on demand. | Escape no longer sends the cursor to column 0 in a composer that re-renders while blurred (OpenCode web). The focus guard now hands back the caret with the focus. Gate: all seven steps passed, including the extracted zip in Chrome |
+| `v0.9.0` | `5b1252e` | `jsbarevi-0.9.0.zip` — 89,836 B, sha256 `e5c6bd87…1ae36e` | **✅ LIVE — verified 2026-12-21 by `npm run store:version`:** the published CRX reports `0.9.0+5b1252e`, 93,393 B, sha256 `8efb4818…4c23df`. The release gate passed all six steps, including the EXTRACTED zip in Chrome. No watcher: fire-and-forget since 2026-12-21 | The engine grew up behind the extension: an @mention is ONE character in the buffer and is mapped both ways (never written back as text), the empty-state hint and an empty composer's padding are not content, a structural break applies through the host's own `{type:"doReturnKey"}` (so `o` at the end of a note keeps the field), a field the host replaces or DISPOSES is released (`isLive` asks the zone state), and `:q` scrubs the buffer's placeholder out before handing the field back. Users come from `0.7.1`, so this is their first build with any of it |
 
-**The wait is automated (2026-12-01).** A Store review is the one part of a release nobody
-here controls, and waiting on it by hand is how a release gets *forgotten* — the 0.6.1
-lesson. `_local/bin/jsbarevi-store-check` asks the Store's own update service what it serves
-(the published CRX, not the dashboard, and not the upload confirmation). While it still sees
-the older build it prints one line and exits 0, so it is safe on a schedule; when it sees the
-uploaded `version_name` it writes the release record into `_local/state/jsbarevi/` and sends
-one Lark ping. The docs row is then flipped by hand from that record, so the table still only
-ever says LIVE because a person read the CRX identity.
+**Fire and forget (2026-12-21).** A Store upload is not watched: whether review passes or not,
+there is nothing to act on, so no polling job or release record is owed. Check the Store only
+when a question needs the answer: `npm run store:version` reads the published CRX (not the
+dashboard, not the upload confirmation) and prints the version the Store is actually serving.
+A release row is flipped to LIVE by hand from such a reading, so the table still only ever says
+LIVE because a person read the CRX identity.
 
 **The status column is not decoration.** A release that turns out to be broken gets its row
 marked *in the same commit that fixes it* — that is the record a user, a future session or a
@@ -545,7 +543,7 @@ fall back to `localStorage` (`chrome.storage` is not there), and `:e` needs a
 | A page that stops `focusin` in capture on `document` ahead of us | discovery rides that one event; there is no per-field fallback, so such a page would never attach |
 
 
-## Version numbers are per artefact (2026-12-12)
+## Version numbers are per artifact (2026-12-12)
 
 Three numbers, three owners — see `docs/DECISIONS.md` (2026-12-12).
 

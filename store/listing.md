@@ -6,12 +6,12 @@ Everything below is the exact text for the store form. The build artifact is
 > **Status: `1.0.0` release candidate built 2026-12-21 (`1.0.0+b43f08b`, artifact
 > `dist/jsbarevi-1.0.0.zip`), ready to upload. The live package is `0.9.0+5b1252e`
 > (verified 2026-12-21 by `npm run store:version`); this header said 0.6.1 for weeks after
-> 0.7.0 replaced it, which is the trap the release row and the watcher exist to prevent.**
+> 0.7.0 replaced it, which is the trap the release row and `store:version` exist to prevent.**
 >
 > **0.6.1 was PUBLISHED 2026-11-24 and is KNOWN BROKEN — never quote it as the current build.**
 > <https://chromewebstore.google.com/detail/jsbarevi-%E2%80%94-vi-keys-in-any/kjkagomcgiagbieohmbapadgjojcpmea>
 > (item id `kjkagomcgiagbieohmbapadgjojcpmea`). The package in this repo is **0.6.1**: the 0.6.0
-> native-selection behaviour (charwise `v` borrows the browser's own selection, `V` simulates it,
+> native-selection behavior (charwise `v` borrows the browser's own selection, `V` simulates it,
 > an insert-mode selection becomes visual, the context menu is no longer suppressed) plus a build
 > label taken from `package.json` — `:version` printed `0.1.0+<commit>` on every build before it.
 >

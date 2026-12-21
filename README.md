@@ -235,7 +235,7 @@ taken when `R` was pressed — see `Engine.applyHostEdit`; the full decisions ar
 `J` inserts a separator only when the line joined into has **none of its own**: a
 trailing space or tab already separates, so no second one is added (measured against
 vim and nvi; busybox always inserts one, and is the scope oracle here, not the
-behaviour one). The same rule serves `3J` and visual `J` - one implementation, so they
+behavior one). The same rule serves `3J` and visual `J` - one implementation, so they
 cannot disagree.
 
 Deliberately approximated, documented in `docs/DECISIONS.md`: `.` replays an
@@ -250,7 +250,7 @@ shares: with `'wrap'` off, `g0`/`g$`/`g^` are relative to the **visible column w
 rather than to the line, so after scrolling sideways `g0` goes to the first character on
 screen. `0`/`$`/`^` keep their line meaning. The fixture's `#hscroll` field is there to
 exercise exactly this, and the cursor is always scrolled into view rather than left
-outside the field (vim's behaviour; a browser field would happily let it sit there).
+outside the field (vim's behavior; a browser field would happily let it sit there).
 
 `'joinspaces'` is not implemented: vim can insert two spaces after a sentence-ending
 punctuation when joining, nvi never does, and this engine follows the `nojoinspaces`
@@ -264,14 +264,14 @@ the block disappears and the native caret returns.
 The overlay's **palette follows the page**: dark chip, green caret and pale blue
 selection on a dark document; on a light one the chip turns white with a ring,
 the text goes dark and the caret/selection get darker and more opaque, because the
-dark-tuned colours are invisible there. Detection is per field (walking up to the
+dark-tuned colors are invisible there. Detection is per field (walking up to the
 first ancestor that paints), the switch point is the luminance at which dark text
 has the better contrast ratio, and it repaints live when a host re-themes.
 `data-jsbarevi-theme="light|dark"` overrides it. See
 [`docs/EXTENSION.md`](docs/EXTENSION.md#the-palette-follows-the-page-not-the-os).
 
 **Who owns the caret** is the question that decides most of the interaction
-behaviour, and the answer has two halves:
+behavior, and the answer has two halves:
 
 - **The engine owns the keys that move a caret and that vi also has.** PageUp and
   PageDown are `C-b`/`C-f`; arrows and `Home`/`End` are the **screen-line** motions
@@ -466,7 +466,7 @@ python3 oracle/run.py            # every engine
 python3 oracle/run.py --engine vim -v
 ```
 
-Oracle of record: **busybox decides scope**, **vim decides behaviour**. The three
+Oracle of record: **busybox decides scope**, **vim decides behavior**. The three
 disagree often enough that the harness records divergences as cases rather than
 hiding them (`S` exists in nvi and vim, not busybox; `gg` exists in busybox and
 vim, not nvi).
@@ -474,7 +474,7 @@ vim, not nvi).
 ## Credits and the inheritance boundary
 
 `CREDITS.md` is not decoration: **busybox is GPLv2-only**, so we take its
-*behaviour* and never its code. What is inherited from Input Vim (MIT), what is
+*behavior* and never its code. What is inherited from Input Vim (MIT), what is
 written from scratch, and what was deliberately dropped are listed there, in one
 place, per file.
 
