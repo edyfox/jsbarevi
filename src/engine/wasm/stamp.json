@@ -1,6 +1,6 @@
 {
-  "crate_hash": "d19f23624a2af5744936cfbcda1ac398438d8cc14b69b14bdaca89676c07114a",
-  "wasm_sha256": "7af55c1c708b0d87a82fd41c8f9995981bda668b70f1320548e22ec7a6589913",
-  "wasm_bytes": 949288,
+  "crate_hash": "d8e56741f562bd813fbbf731c78a846d9d436a748b8c1771fd8672a6946283b9",
+  "wasm_sha256": "5c7f96bab62c6881634a0e1585fe54f14a610400f61e89b3dbfc172ff8406f49",
+  "wasm_bytes": 475903,
   "wasm_opt": true
 }
