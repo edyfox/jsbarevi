@@ -807,7 +807,7 @@ Two rules, and the second one generalises:
     world payload. **Lark therefore stays scoped (`destructiveEdits: false`); the key path
     stays in the code behind config, with this note, so the next attempt starts from here.**
 
-Evidence: `state/ext-injection/beacons.log` 2026-11-24 15:37 (Lark, in-page trace), and the `model` /
+Evidence: the 2026-11-24 15:37 Lark in-page trace, and the `model` /
 `reverting` fixtures in `test/contenteditable-e2e.mjs` — the model fixture fails against
 the old ranged delete (`tes` resurrects), which is the regression this guards.
 
@@ -1057,7 +1057,7 @@ been read in a live composer.
 ## The model edit needed one line: re-fire `selectionchange` (2026-12-11, 0.10.0)
 
 Measured in a live composer, with the probe battery, on the draft that had blocked two runs
-(text and numbers in `../docs/ext-injection/lark-harness-2026-12-11.md`).
+(the full harness measurements live with the host integration tooling).
 
 **`insertData` alone is not enough, and this is why the seam was scoped down.** The host
 applies a change at the range IT believes is selected, and it learns that range from the DOM
@@ -2648,15 +2648,15 @@ in `script-src`.
 
 Decision (2026-12-21): Claude and Codex webviews get the single narrow
 `'wasm-unsafe-eval'` token added to the generated webview `script-src` template via
-`../bin/chat-webview-ext-patch` (Claude `extension.js` chat-panel CSP, Codex
+the host patcher outside this repo (Claude `extension.js` chat-panel CSP, Codex
 `out/extension.js` `Vle` CSP builder). The patch is integrity-marked, backed up,
 verified and restorable; it does not enable `eval`/`new Function`. Fixture probes with
 the exact patched policies report `module: ok`, `instantiate: ok`; the unpatched
 policies report blocked. The old JS engine is not kept as a second implementation.
 
-Devin Desktop uses the same wasm engine through `tools/devin-payload.mjs`; the Devin
-payload's Slate gate is `[data-slate-editor]` with `.monaco-editor`/`.inputarea` refused
-(see `test/devin-payload.mjs`).
+Host-specific payloads (Devin Desktop's Slate gate, the Claude/Codex webview CSP
+patch, Lark's driver) use the same wasm engine through tooling kept outside this
+repository.
 
 
 ## Replace mode decisions (2026-12-21)

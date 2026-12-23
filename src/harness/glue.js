@@ -30,7 +30,7 @@ import { pageTheme, refreshTheme } from "../adapters/theme.js";
  *   defaults          its settings and their defaults
  *   loadSettings()    where those settings come from (`chrome.storage`, a beacon, a baked object)
  *   onSettingsChanged(cb) / onMessage(describe) / isBlocked(location) / fetchImpl / sessionFactory
- *   drivers           the write paths it can name (none for the extension, `{lark}` for the payload)
+ *   drivers           the write paths it can name (none for the extension; a host harness may add one)
  *   publish(ctx)      what it wants to expose to its own diagnostics
  *
  * There is no host-name check anywhere in this file. A harness difference is a different `env`,

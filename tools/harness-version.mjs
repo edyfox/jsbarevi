@@ -1,25 +1,16 @@
 // Version numbers, per artefact.
 //
-// One number for everything was wrong in a specific way: a change to a HARNESS for one app (Lark)
-// forced a new Chrome Web Store version, so the extension's public number moved for code the
-// extension does not contain. Three lines now, and each bumps for its own reason:
-//
 //   package.json  version             the ENGINE (src/engine/). Bumps when the engine changes.
 //   harnesses.extension               input box + textarea + the no-model contenteditable
-//                                     harness. Bumps for any of those. This is the number the
-//                                     Chrome Web Store sees.
-//   harnesses.lark                    the invasive Lark harness (driver + payload). Bumps for Lark
-//                                     work only, and never moves the extension's number.
+//                                     Chrome extension harness. This is the number the Chrome Web
+//                                     Store sees.
 //
-// A surface that packages the extension harness (the webview payload) uses the
-// extension number, because that is what it contains. It declares its own NAME, not a version.
-//
-// Never hard-code a version in a source file: every one of these comes from package.json.
+// Never hard-code a version in a source file: these come from package.json.
 
 import fs from "node:fs";
 import path from "node:path";
 
-export const FAMILIES = ["extension", "lark"];
+export const FAMILIES = ["extension"];
 
 export function readPackage(root) {
   return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -39,7 +30,7 @@ export function harnessVersion(pkg, family) {
   return String(own || pkg.version || "0.0.0");
 }
 
-/** `jsbarevi lark 0.13.1+abc1234 (engine 0.13.0)` — one line that names all three facts. */
+/** `jsbarevi extension 1.0.0+abc1234 (engine 0.13.0)` — one line that names the facts. */
 export function versionLabel(pkg, family, stamp) {
   return `jsbarevi ${family} ${harnessVersion(pkg, family)}+${stamp} (engine ${engineVersion(pkg)})`;
 }

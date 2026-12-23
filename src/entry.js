@@ -320,6 +320,3 @@ export { ContenteditableAdapter } from "./adapters/contenteditable.js";
 // The write path of a contenteditable host, swappable through `attach(el, { driver })`.
 // A host that owns its document model supplies its own; the default is the browser's.
 export { domDriver } from "./adapters/contenteditable-driver.js";
-// The Lark driver is NOT exported from here. It is a per-app harness: `harness/lark/entry.js`
-// imports it directly, so the extension bundle cannot accidentally compile it in (measured
-// 2026-12-12: it did, and `npm run check:separation` now fails the build if it comes back).

@@ -10,8 +10,6 @@
     "test:ext": "node tools/build-extension.mjs --no-zip && node test/extension-e2e.mjs",
     "test:dup": "node tools/build-extension.mjs --no-zip && node test/duplicate-injection.mjs",
     "build:ext": "node tools/build-extension.mjs",
-    "ship": "node tools/ship.mjs",
-    "ship:patch": "node tools/ship.mjs --patch",
     "icons": "python3 tools/make-icons.py",
     "test:oracle": "python3 oracle/run.py",
     "gen:expect": "node tools/gen-expect.mjs",
@@ -21,25 +19,17 @@
     "audit:align": "node tools/audit-align.mjs",
     "audit:undo": "node tools/audit-undo.mjs",
     "store:shots": "node tools/build-extension.mjs --no-zip && node tools/store-screenshots.mjs",
-    "test:ce": "node tools/check-fixture-literals.mjs && node tools/stamp-build.mjs && node test/contenteditable-e2e.mjs",
-    "test:all": "node tools/check-fixture-literals.mjs && node tools/stamp-build.mjs && node tools/audit-undo.mjs && node test/dev-server.mjs && node test/cursor.mjs && node test/unit.mjs && node test/sites.mjs && node test/editor-session.mjs && node test/pytextfilter-integration.mjs && node test/run-engine-tests.mjs && node test/differential.mjs && node test/registers-matrix.mjs && node test/e2e-cdp.mjs && node test/contenteditable-e2e.mjs && node tools/build-extension.mjs --no-zip && node test/extension-e2e.mjs && node test/duplicate-injection.mjs && node test/lark-payload.mjs && node test/webview-payload.mjs && node test/build-carry.mjs && node tools/check-separation.mjs --strict",
-    "lark:payload": "node tools/lark-payload.mjs --print-install",
-    "test:lark": "node test/lark-payload.mjs",
+    "test:ce": "node tools/stamp-build.mjs && node test/contenteditable-e2e.mjs",
+    "test:all": "node tools/stamp-build.mjs && node tools/audit-undo.mjs && node test/dev-server.mjs && node test/cursor.mjs && node test/unit.mjs && node test/sites.mjs && node test/editor-session.mjs && node test/pytextfilter-integration.mjs && node test/run-engine-tests.mjs && node test/differential.mjs && node test/registers-matrix.mjs && node test/e2e-cdp.mjs && node test/contenteditable-e2e.mjs && node tools/build-extension.mjs --no-zip && node test/extension-e2e.mjs && node test/duplicate-injection.mjs && node test/build-carry.mjs",
     "test:matrix": "node test/registers-matrix.mjs",
     "coverage": "node tools/coverage.mjs",
-    "webview:payload": "node tools/webview-payload.mjs --print-install",
-    "test:webview": "node test/webview-payload.mjs",
     "test:carry": "node test/build-carry.mjs",
     "release:check": "node tools/release-check.mjs",
     "store:version": "node tools/store-version.mjs",
     "bump:engine": "node tools/bump-harness.mjs engine",
     "bump:extension": "node tools/bump-harness.mjs extension",
-    "bump:lark": "node tools/bump-harness.mjs lark",
-    "check:separation": "node tools/check-separation.mjs",
-    "check:separation:strict": "node tools/check-separation.mjs --strict",
     "build:wasm": "node tools/build-wasm.mjs",
-    "check:wasm": "node tools/build-wasm.mjs --check",
-    "devin:payload": "node tools/devin-payload.mjs"
+    "check:wasm": "node tools/build-wasm.mjs --check"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
@@ -51,7 +41,6 @@
     "CREDITS.md"
   ],
   "harnesses": {
-    "extension": "1.0.0",
-    "lark": "0.17.13"
+    "extension": "1.0.0"
   }
 }

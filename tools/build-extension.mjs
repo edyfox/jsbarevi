@@ -21,7 +21,6 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { currentBuild } from "./build-id.mjs";
 import { harnessVersion } from "./harness-version.mjs";
-import { violations, describe } from "./check-separation.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXT = path.join(ROOT, "extension");
@@ -52,19 +51,13 @@ async function main() {
   const build = currentBuild({ cwd: ROOT, harness: "extension" });
   // THE EXTENSION'S OWN NUMBER. The Chrome Web Store takes one version, and that version belongs to
   // this harness (input box + textarea + no-model contenteditable) - not to the engine, and not to
-  // a per-app harness like Lark, which never ships here.
+  // the extension only; host payloads are built by the local editor-hacking tooling.
   const extVersion = harnessVersion(pkg, "extension");
   const versionName = `${extVersion}+${build.stamp}`;
 
-  // Artifacts that OTHER tools put in dist/ are not this build's to delete. `--no-zip` is
-  // used by test:ext and by the Lark payload builder (which bundles into a temp dir), and
-  // wiping the whole directory silently removed the Web Store zip `npm run ship` had just
-  // produced — the symptom was "the zip is not where you said it is" after a successful
-  // ship. Every `*-payload.js` is a sibling installer's artifact (lark, webview);
-  // dropping one on 2026-12-13 left its patcher with "no engine to install" until it was
-  // rebuilt by hand. They are carried across; a stale one is caught by the version in its
-  // filename and by ship, which rebuilds all of them.
-  const carriedArtifact = /(\.zip$|-payload\.js$)/;
+  // Carry a previously built Web Store zip across a rebuild, but never make it
+  // part of the newly packaged extension file list.
+  const carriedArtifact = /\.zip$/;
   const carried = fs.existsSync(OUT)
     ? fs.readdirSync(OUT)
       .filter((f) => carriedArtifact.test(f))
@@ -93,8 +86,8 @@ async function main() {
   // its consequence must not be a second editor: the first copy owns the document and
   // everything after it stands down. The guard is generated here, not written in
   // `extension/src/content.js`, because it is a property of the ARTIFACT — every path
-  // that can deliver this bundle (content script, oc:// injection, Lark payload) goes
-  // through this packager, and an ESM module cannot bail out of its own body.
+  // that can deliver this bundle through this packager, and an ESM module cannot
+  // bail out of its own body.
   const ONCE = "jsbareviContentLoaded";
   const onceGuard = {
     banner: {
@@ -198,12 +191,6 @@ async function main() {
     if (/^\s*(import|export)\s/m.test(text)) fail(`${name} contains module syntax; it must be a classic script`);
   }
   const content = fs.readFileSync(path.join(OUT, "content.js"), "utf8");
-  // THE EXTENSION SHIPS ITS OWN HARNESS ONLY. Lark is a per-app harness: shipping it means the store
-  // version carries code the extension cannot use (measured 2026-12-12). Fail here, not in a report.
-  const foreign = violations(content, "the EXTENSION bundle");
-  if (foreign.length) {
-    fail(`the extension bundle carries another harness: ${foreign.map(([n, c]) => `${n} x${c}`).join(", ")}. ${describe("the EXTENSION bundle")}`);
-  }
 
   // A hard-coded semver in the artifact is how `:version` printed `0.1.0+<commit>` on
   // every build up to 0.6.0. The prefix must come from package.json; if a literal
@@ -225,9 +212,8 @@ async function main() {
   }
 
   // Put back what this build does not own — AFTER the zip, never before: restoring first
-  // made the previous zip and the Lark payload part of `files`, so the artifact shipped
-  // with a copy of both inside it (67 KiB became 123 KiB, and the store package contained
-  // a 239 KB dev payload). A freshly built zip of the same name wins over the old one.
+  // made a previous zip part of `files`. A freshly built zip of the same name wins over
+  // the old one.
   for (const [name, bytes] of carried) {
     const target = path.join(OUT, name);
     if (fs.existsSync(target)) continue;

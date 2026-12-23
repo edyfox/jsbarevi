@@ -11,7 +11,7 @@ cuts of this tree (`README.md` § Layout calls all of `src/` the engine; `docs/E
 | 1 | **Engine** | `src/engine/` — `engine`, `buffer`, `cursor`, `registers`, `ex` | text, cursor, modes, undo, registers, options | the DOM, a host, a browser, the extension |
 | 2 | **Host bridge** | `src/adapters/` — `textarea`, `contenteditable`, `contenteditable-dom`, `contenteditable-driver`, `caret`, `keys`, `clipboard`, `theme`, `highlight`, `session`, `focus-mode` | the DOM, the engine's public state | when it is loaded, who injected it, settings |
 | 3 | **Attach + UI** | `src/entry.js` — `attach()`, badge, status line, `:` line, theme sheet | layers 1–2, one element | the host's identity, settings storage |
-| 4 | **Delivery** | `extension/` (content script, `escape-blocker`, `background`, `popup`, `sites`) + `tools/*-payload.mjs` + the asar/workbench patchers in `../bin/` | everything above, settings, injection seams | the engine's internals |
+| 4 | **Delivery** | `extension/` (content script, `escape-blocker`, `background`, `popup`, `sites`) + `tools/build-extension.mjs` | everything above, settings, injection seams | the engine's internals |
 
 The line that matters is **1 vs 2**. The line that is allowed to churn is **2, 3, 4**.
 
@@ -31,60 +31,40 @@ The line that matters is **1 vs 2**. The line that is allowed to churn is **2, 3
    seam, under which settings — all layer 4. If something in layer 4 needs a change in
    layer 1 to work, the seam is wrong; say so before writing the code.
 5. **A host knob is either an option or a driver capability.** Never an ambient global read
-   from the hot path. (`__jsbareviSlowEdits` / `__jsbareviDestructiveEdits` are the payload's
-   interface to the DEFAULT driver only — they are read in `domDriver.capabilities()`, not
-   in the adapter.)
+   from the hot path. Host-specific glue belongs outside this repository; the public
+   engine exposes only options and driver capabilities.
 
 ## Where an intrusive host harness lands
 
-A host that wants to be less of a guest — e.g. Lark applying edits through `editor-kit`'s
-transaction pipeline instead of `execCommand`, or a pre-load hook that owns the composer
-instance — is **layer 2 (a driver) + layer 4 (delivery)**. The engine needs no change, and
-the diff/verify/snapshot policy above the driver keeps working, because it only ever asks
+A host that wants to be less of a guest — applying edits through its own transaction
+pipeline instead of `execCommand`, or a pre-load hook that owns the composer instance — is
+**layer 2 (a driver) + layer 4 (delivery)**. The engine needs no change, and the
+diff/verify/snapshot policy above the driver keeps working, because it only ever asks
 "is the document's text what we said it should be".
 
 The order that keeps this true: extract the seam as a pure refactor with every existing
-test green (done for contenteditable on 2026-12-11), and only then write the host driver
-against a real consumer.
-
-The first real consumer is Lark: `src/adapters/lark-driver.js` applies an edit as one
-changeset through `editor-kit`'s own `insertData`, with the payload naming it
-(`jsbareviDriverName`) and the content script resolving the name. Inert until
-`driverEdits` is true — see `docs/DECISIONS.md` 2026-12-11, 0.9.0.
-
-## Churn, measured (so the boundary is defended with numbers, not vibes)
-
-| layer | LOC | commits touching it, 2026-11-25 → 12-11 |
-|---|---|---|
-| Engine | 3,674 | **1** (+13 lines, a Backspace bug) |
-| Host bridge | 3,974 | 18 |
-| Attach + UI | 293 | 1 |
-| Delivery | ~4,300 | 8 |
-
-If that first row starts moving at the rate of the second, the layer is being used as a
-dumping ground and the seam is being bypassed.
+test green, and only then write the host driver against a real consumer. Host-specific
+drivers and their payloads live outside this repository.
 
 ## Test coverage per layer
 
 | layer | what pins it |
 |---|---|
-| Engine | `test/unit.mjs`, `test/run-engine-tests.mjs` (395 cases), `test/differential.mjs` (508 against real vim/nvi/busybox), `test/registers-matrix.mjs`, `oracle/` |
-| Host bridge | `test/contenteditable-e2e.mjs` (110, real Chrome, incl. two driver cases), `test/e2e-cdp.mjs` |
-| Attach + UI | `test/extension-e2e.mjs` (74, the PACKAGED artifact) |
-| Delivery | `test/extension-e2e.mjs`, `test/duplicate-injection.mjs`, `test/lark-payload.mjs`, `test/webview-payload.mjs`, `test/sites.mjs` |
+| Engine | `test/unit.mjs`, `test/run-engine-tests.mjs`, `test/differential.mjs` (against real vim/nvi/busybox), `test/registers-matrix.mjs`, `oracle/` |
+| Host bridge | `test/contenteditable-e2e.mjs` (real Chrome, incl. driver seam cases), `test/e2e-cdp.mjs` |
+| Attach + UI | `test/extension-e2e.mjs` (the PACKAGED artifact) |
+| Delivery | `test/extension-e2e.mjs`, `test/duplicate-injection.mjs`, `test/sites.mjs` |
 
-## Layer 4, after the split: one entry point per harness (2026-12-12)
+## Layer 4: one entry point per harness
 
-Delivery is not one bundle with switches. Each harness is its own artifact with its own entry:
+Delivery is not one bundle with switches. The extension has its own entry:
 
 | entry | composes | ships as |
 |---|---|---|
-| `src/harness/glue.js` (`installHarness(env)`) | the shared half: eligibility, attach lifecycle, escape guard, key dispatch, `:q`, diagnostics | neither, imported by both |
+| `src/harness/glue.js` (`installHarness(env)`) | the shared half: eligibility, attach lifecycle, escape guard, key dispatch, `:q`, diagnostics | imported by the extension entry |
 | `extension/src/content.js` | glue + `chrome.storage` settings + site deny list + service-worker `:e` + popup protocol + `domDriver` | the Chrome extension |
-| `harness/lark/entry.js` | glue + its gate + its beacon + `larkDriver` + the model host's `policy` | the Lark payload |
 
-The rule that keeps layer 4 honest: **shared code contains no host-name check.** A difference between
-harnesses is expressed by which modules the entry composes, or by data passed once (`policy`,
-`drivers`, `attachOptions`). `tools/check-separation.mjs` reads the BUILT files and both builders call
-it, so compiling one harness into the other's artifact fails the build rather than being noticed
-later.
+The rule that keeps layer 4 honest: **shared code contains no host-name check.** A difference
+between harnesses is expressed by which modules the entry composes, or by data passed once
+(`policy`, `drivers`, `attachOptions`). Host-specific entries live outside this repository and
+compose the shared engine and glue.

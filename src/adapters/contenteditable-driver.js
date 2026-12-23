@@ -18,19 +18,19 @@
 //
 // A driver is that band. The default (`domDriver`) is exactly the code that shipped in
 // `contenteditable-dom.js` — selection + `execCommand` — and behaviour is unchanged by
-// this seam. A future host that owns its model can pass its own driver (the Lark
-// transaction attempt is the one on the table) and apply edits through the host's own
-// transaction API, while the diffing/verification policy above it keeps working, because
-// that policy only ever compares TEXT and asks "did the document end up where we said".
+// this seam. A host that owns its model can pass its own driver and apply edits through
+// the host's own transaction API, while the diffing/verification policy above it keeps
+// working, because that policy only ever compares TEXT and asks "did the document end up
+// where we said".
 //
 // Contract, in one line: every method takes and returns FLAT OFFSETS into `read(el)`, and
 // mutates the document in place. Nothing here returns nodes, so a driver is not required
 // to have a DOM in the adapter's sense of the word — only the same offsets and the same
 // promise: after a `true` return, `read(el)` is what the caller asked for.
 //
-// `capabilities()` is deliberately a METHOD, not a field: a payload can retune a host at
-// runtime (the beacon serves `lark-config.json`), and reading it per commit is what makes
-// "change the config and reload the page" work without a re-patch.
+// `capabilities()` is deliberately a METHOD, not a field: a host wrapper can retune a
+// driver at runtime, and reading it per commit is what makes "change the config and
+// reload the page" work without a re-patch.
 
 import * as dom from "./contenteditable-dom.js";
 

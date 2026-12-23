@@ -276,67 +276,6 @@ Two measured traps, both fixed and both pinned by `npm run test:ce`:
 - **A deletion may remove more than asked.** The adapter re-reads the DOM after every
   edit and adopts what really happened instead of insisting on its own buffer.
 
-## The Lark seam (an app with no extension system)
-
-Lark's desktop client compiles the extension system and devtools out of `liblark.so` and
-serves its UI from `native-resource://`, so the packaged extension cannot reach it at
-all. The one seam is the asar entry every shell loads; `tools/lark-payload.mjs` builds
-the payload that gets appended there, and `../bin/lark-ext-patch` (in the workspace
-root, not this repo) owns the container: integrity recomputation, backup, atomic
-install, verify, restore.
-
-```bash
-npm run lark:payload          # dist/lark-payload.js
-npm run test:lark             # the ARTEFACT, against a Lark-shaped page in Chrome
-```
-
-The payload is the same content script the extension ships — bundled by the same
-`tools/build-extension.mjs`, so the two cannot drift — wrapped in three things a page
-world does not provide:
-
-| Wrapper | Why |
-|---|---|
-| **Host gate** — `globalThis.jsbareviHostGate(el)` | One script loads in all ~340 shells, and Docs/Bitable are contenteditable. `isEligible()` refuses any field the gate rejects, so the engine never even attaches outside the chat composer |
-| **`blur()` patch** | The extension ships this as a separate `world: "MAIN"` content script; in Lark the payload already *is* the page world. Honest limit: an app that captured `HTMLElement.prototype.blur` before injection keeps the native method, and the focus-reclaim guard covers that case |
-| **Beacon** | No devtools, no extension console. `report()` writes to Lark's own frontend log and to a local beacon server, and it **fetches the gate config from it at page load**, so retuning the selector needs no re-patch and no sudo |
-
-The gate config is the same file the previous Input Vim payload used
-(`../config/lark.json` → `http://127.0.0.1:8765/lark-config.json`):
-
-```json
-{"enabled": true, "gateSelector": "[class*=chat]", "logFocus": true}
-```
-
-Two deliberate details:
-
-- **The focus report is throttled to 1/s.** Eligibility is asked on every keydown that
-  lands in an editable we do not own — i.e. throughout someone typing in a Lark doc — so
-  an unthrottled beacon would be one HTTP request per keystroke.
-- **The report is the tuning instrument.** `inChat=false` next to the focused element's
-  classes is how the selector was chosen against reality rather than guessed, and it is
-  how it gets re-chosen after a Lark release.
-
-`:e` does not travel: a page on a custom scheme may not fetch `http://127.0.0.1`, so the
-transport reports "cannot reach" and the session stays in the field.
-
-### What the chat composer does to an edit we make
-
-Lark's composer is ByteDance `editor-kit` (`DIV.zone-container editor-kit-container
-innerdocbody`). It keeps its own document model and repaints from it, which changes two
-things about editing it:
-
-- **A ranged delete reaches it as a one-character backspace.** `execCommand("delete")`
-  over the projected range empties the span in the DOM, but the only event the host gets is
-  `input` with `inputType: "deleteContentBackward"` and no data — and Chromium fires no
-  `beforeinput` for an `execCommand` edit at all. Measured 2026-11-24: `C` on `test` left
-  the composer holding `cbtest`, with the caret pointing at text that no longer existed.
-  Fixed by deleting from the tail, one caret-width at a time (`deleteRange`), so each step
-  is the edit every editor models the same way.
-- **It can repaint after we finish, silently.** The immediate post-edit check sees our own
-  DOM write and passes; the host's copy lands a moment later with no `input` event. So the
-  field is re-read shortly after and the host's text is adopted, reported as
-  `edit-reverted`. `docs/DECISIONS.md` has both rules and the evidence.
-
 ## Settings
 
 `chrome.storage.local`, four keys — nothing else is stored anywhere:
@@ -507,14 +446,12 @@ Before that rule the repo carried ten checkpoint tags from 2026-11-24. They were
 | `v0.6.14` | `4f1a3f0` | `v0.6.20` | `29f34f1` |
 | `v0.6.15` | `d7f6dfb` | `v0.6.21` | `52dcfc2` |
 
-**In an Electron host (OpenCode Desktop, VS Code-family).** Copy `dist/` into the
-host's unpacked-extension directory (for OpenCode,
-`~/.local/share/opencode-desktop-extensions/jbarevi/`) and restart. A host patch is what
-makes an app's `oc://` window receive content scripts at all: Electron rejects custom
-schemes in content-script match patterns, so such hosts inject the extension's content
-scripts into the page world themselves. Two consequences specific to that world: settings
-fall back to `localStorage` (`chrome.storage` is not there), and `:e` needs a
-`pyTextFilter` that allows the `oc://` origin.
+**In an Electron host (VS Code-family).** Copy `dist/` into the host's
+unpacked-extension directory and restart. A host patch is what makes an app's custom-scheme
+window receive content scripts at all: Electron rejects custom schemes in content-script
+match patterns, so such hosts inject the extension's content scripts into the page world
+themselves. Two consequences specific to that world: settings fall back to `localStorage`
+(`chrome.storage` is not there), and `:e` needs a `pyTextFilter` that allows that origin.
 
 ## Test traps that cost real time
 
@@ -536,22 +473,20 @@ fall back to `localStorage` (`chrome.storage` is not there), and `:e` needs a
 |---|---|
 | A yanked mention is put back as its text, not as a chip | one buffer character cannot describe an element; the host's own chip is restored only by `u` (markup snapshot) |
 | Framework editors that `preventDefault` on `beforeinput` (CKEditor, ProseMirror) may refuse an edit | reported through the status line as "this editor refused the edit"; Input Vim bridges into the editor's JS API, we do not (scope) |
-| Ctrl-W / Ctrl-R are consumed while a field is focused | insert mode consumes both — they are vi's `C-w` / `C-r`, and a field that swallowed neither would be a field where vi half-works. Esc or a click outside gives the browser back. **In plain Chrome the browser wins Ctrl-W anyway** (it closes the tab before a page can answer), so insert-mode `C-w` / `C-u` only earn their keep in a PWA window, an Electron app, or a host that dispatches its own keymap (an OpenCode composer). In NORMAL mode `C-w` is vim's window prefix, which this editor does not implement, so it falls through to the host rather than being swallowed into a no-op. no option changes any of it: insert-mode `C-w`/`C-u` follow one fixed rule set, and the column-1 line join is refused on purpose (`docs/ENGINE.md`) |
+| Ctrl-W / Ctrl-R are consumed while a field is focused | insert mode consumes both — they are vi's `C-w` / `C-r`, and a field that swallowed neither would be a field where vi half-works. Esc or a click outside gives the browser back. **In plain Chrome the browser wins Ctrl-W anyway** (it closes the tab before a page can answer), so insert-mode `C-w` / `C-u` only earn their keep in a PWA window, an Electron app, or a host that dispatches its own keymap. In NORMAL mode `C-w` is vim's window prefix, which this editor does not implement, so it falls through to the host rather than being swallowed into a no-op. no option changes any of it: insert-mode `C-w`/`C-u` follow one fixed rule set, and the column-1 line join is refused on purpose (`docs/ENGINE.md`) |
 | Esc never blurs the field | vi's rule; Tab leaves |
 | `:e` needs a local server | by design — it is the "hand this to a real editor" escape hatch, not a remote service |
-| `"+p` is empty where `execCommand("paste")` is refused | the extension holds `clipboardRead`, so Chrome is fine; a PAGE world (Lark's custom scheme, an Electron `oc://` window) has no extension permission, so `"+p` falls back to what a `paste` event taught the cache. The status line says "system clipboard unavailable in this host" rather than pretending the clipboard is empty |
+| `"+p` is empty where `execCommand("paste")` is refused | the extension holds `clipboardRead`, so Chrome is fine; a page world (a custom-scheme Electron window) has no extension permission, so `"+p` falls back to what a `paste` event taught the cache. The status line says "system clipboard unavailable in this host" rather than pretending the clipboard is empty |
 | A page that stops `focusin` in capture on `document` ahead of us | discovery rides that one event; there is no per-field fallback, so such a page would never attach |
 
 
 ## Version numbers are per artifact (2026-12-12)
 
-Three numbers, three owners — see `docs/DECISIONS.md` (2026-12-12).
+Two numbers, two owners — see `docs/DECISIONS.md` (2026-12-12).
 
 | number | bump it for | command |
 |---|---|---|
 | engine (`package.json` `version`) | `src/engine/` changes | `npm run bump:engine -- patch` |
 | extension harness (`harnesses.extension`) | input box, textarea, no-model contenteditable. **The Chrome Web Store version** | `npm run bump:extension -- patch` |
-| lark harness (`harnesses.lark`) | the Lark driver/payload | `npm run bump:lark -- patch` |
 
-A Lark change never moves the store version. `:version` prints the harness, its number, the build and
-the engine.
+`:version` prints the harness, its number, the build and the engine.

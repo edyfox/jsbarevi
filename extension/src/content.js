@@ -6,11 +6,11 @@
 // list the user edits in the popup.
 //
 // Everything else — eligibility, the attach lifecycle, the escape guard, key dispatch, `:q` — is
-// the shared glue. This file supplies only the extension's own answers, which is why the Lark
-// harness can use the same glue without a single `if (lark)` in it.
+// the shared glue. This file supplies only the extension's own answers, which is why another
+// harness can use the same glue without a single host-name check in it.
 //
 // It names NO write path beyond the default one: the DOM is the document in every browser field,
-// so `domDriver` is correct and the Lark driver is not compiled into this artifact at all.
+// so `domDriver` is correct and no host-specific driver is compiled into this artifact.
 
 import { installHarness } from "../../src/harness/glue.js";
 import { HttpEditorSession } from "../../src/adapters/editor-session.js";

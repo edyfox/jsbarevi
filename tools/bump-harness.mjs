@@ -3,18 +3,14 @@
 //
 //   node tools/bump-harness.mjs engine    patch|minor|major|X.Y.Z
 //   node tools/bump-harness.mjs extension patch|minor|major|X.Y.Z
-//   node tools/bump-harness.mjs lark      patch|minor|major|X.Y.Z
 //
-// Why a tool: the failure this replaces is a single shared number, where changing a Lark-only
-// harness moved the Chrome Web Store version for code the extension does not contain. A command
-// that names the artefact makes the wrong bump impossible, and prints the other two numbers so it
-// is obvious that they did not move.
+// Bump ONE number, and only that one.
 import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const [target, how] = process.argv.slice(2);
-const KIND = ["engine", "extension", "lark"];
+const KIND = ["engine", "extension"];
 if (!KIND.includes(target)) {
   console.error(`usage: bump-harness.mjs <${KIND.join("|")}> <patch|minor|major|X.Y.Z>`);
   process.exit(1);
@@ -34,7 +30,7 @@ const next = !how ? "" : /^\d+\.\d+\.\d+$/.test(how) ? how : (() => {
   return "";
 })();
 if (!next) {
-  console.error("usage: bump-harness.mjs <engine|extension|lark> <patch|minor|major|X.Y.Z>");
+  console.error("usage: bump-harness.mjs <engine|extension> <patch|minor|major|X.Y.Z>");
   process.exit(1);
 }
 
@@ -48,4 +44,3 @@ const shown = (name) => name === "engine"
 console.log(`bumped ${target}: ${current} -> ${next}`);
 console.log(`  engine    ${shown("engine")}`);
 console.log(`  extension ${shown("extension")}   <- Chrome Web Store version`);
-console.log(`  lark      ${shown("lark")}`);
