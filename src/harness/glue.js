@@ -69,32 +69,6 @@ export function installHarness(env = {}) {
   });
   const ready = Promise.all([settingsReady, engineReady]);
 
-  function __removed_loadSettings() {
-    const local = globalThis.chrome?.storage?.local;
-    if (local?.get) {
-      // Both styles are real: Chrome's MV3 API returns a promise (and also accepts a
-      // callback), while the Electron page-world shim is callback-only and returns
-      // undefined. Handling one style silently ignores the other — and with the shim
-      // that means ignoring the settings the host injected.
-      return new Promise((resolve) => {
-        let settled = false;
-        const done = (got) => {
-          if (settled) return;
-          settled = true;
-          resolve({ ...DEFAULTS, ...(got || {}) });
-        };
-        try {
-          const maybe = local.get(DEFAULTS, (got) => done(got));
-          if (maybe && typeof maybe.then === "function") maybe.then(done, () => done(null));
-        } catch {
-          done(null);
-        }
-      });
-    }
-    // No storage API at all: read the same value from localStorage.
-    return Promise.resolve({ ...DEFAULTS, ...readLocalStorage() });
-  }
-
   function isTextField(el) {
     if (!el || el.nodeType !== 1) return false;
     // A contenteditable ROOT — the composer case. Its descendants are also
