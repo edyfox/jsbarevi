@@ -11,7 +11,7 @@ cuts of this tree (`README.md` § Layout calls all of `src/` the engine; `docs/E
 | 1 | **Engine** | `src/engine/` — `engine`, `buffer`, `cursor`, `registers`, `ex` | text, cursor, modes, undo, registers, options | the DOM, a host, a browser, the extension |
 | 2 | **Host bridge** | `src/adapters/` — `textarea`, `contenteditable`, `contenteditable-dom`, `contenteditable-driver`, `caret`, `keys`, `clipboard`, `theme`, `highlight`, `session`, `focus-mode` | the DOM, the engine's public state | when it is loaded, who injected it, settings |
 | 3 | **Attach + UI** | `src/entry.js` — `attach()`, badge, status line, `:` line, theme sheet | layers 1–2, one element | the host's identity, settings storage |
-| 4 | **Delivery** | `extension/` (content script, `escape-blocker`, `background`, `popup`, `sites`) + `tools/*-payload.mjs` + the asar/workbench patchers in `_local/bin/` | everything above, settings, injection seams | the engine's internals |
+| 4 | **Delivery** | `extension/` (content script, `escape-blocker`, `background`, `popup`, `sites`) + `tools/*-payload.mjs` + the asar/workbench patchers in `../bin/` | everything above, settings, injection seams | the engine's internals |
 
 The line that matters is **1 vs 2**. The line that is allowed to churn is **2, 3, 4**.
 

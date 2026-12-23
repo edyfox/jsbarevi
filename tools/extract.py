@@ -9,10 +9,9 @@ import re
 import subprocess
 from pathlib import Path
 
-# Where the reference sources live (nvi2, busybox) and where the lists go. Both are
-# configurable because they are checkouts of OTHER projects: clone them wherever you
-# like and point these at them.
-REPOS = Path(os.environ.get("JSBAREVI_REPOS", Path.home() / "src"))
+# Where the reference sources live (nvi2, busybox, vim-input) and where the lists go.
+# In this checkout they are siblings at the project root; the env var still overrides.
+REPOS = Path(os.environ.get("JSBAREVI_REPOS", Path(__file__).resolve().parents[2]))
 OUT = Path(os.environ.get("JSBAREVI_OUT", Path.cwd() / "out/reference-lists"))
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -144,7 +143,7 @@ def inputvim_tables():
 
 def dump(path, text):
     path.write_text(text, encoding="utf-8")
-    print(f"wrote {path.relative_to(Path.home())}  ({len(text.splitlines())} lines)")
+    print(f"wrote {path}  ({len(text.splitlines())} lines)")
 
 
 def main():

@@ -4,7 +4,7 @@ Question: is it cheaper to extend Input Vim's engine, or keep only its harness a
 rewrite the engine, using busybox vi as the specification?
 
 Method: read the sources. Counts below are `wc -l` on the fork at `e05e662`
-(`_repos/vim-input`) and busybox at `4f986c0`.
+(sibling checkout `vim-input`) and busybox at `4f986c0`.
 
 ## 1. Where the code actually lives
 

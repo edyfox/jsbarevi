@@ -72,7 +72,7 @@ extension machinery is compiled out of `liblark.so`). It gets the same engine as
 ships through:
 
 ```bash
-npm run lark:payload     # dist/lark-payload.js   → _local/bin/lark-ext-patch patch
+npm run lark:payload     # dist/lark-payload.js   → ../bin/lark-ext-patch patch
 ```
 
 The payload carries a **gate**: Lark accepts only its chat composer (Docs/Bitable are
@@ -368,7 +368,7 @@ appends to and rebuilds with its integrity recomputed.
 ```bash
 npm run lark:payload                    # dist/lark-payload.js: bundle + gate + beacon
 # then, with the installer from the workspace:
-LARK_PAYLOAD_FROM=$PWD/dist/lark-payload.js ../../_local/bin/lark-ext-patch patch
+LARK_PAYLOAD_FROM=$PWD/dist/lark-payload.js ../bin/lark-ext-patch patch
 # restart Lark
 npm run test:lark                       # the payload against a Lark-shaped page
 ```

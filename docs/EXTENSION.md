@@ -281,8 +281,8 @@ Two measured traps, both fixed and both pinned by `npm run test:ce`:
 Lark's desktop client compiles the extension system and devtools out of `liblark.so` and
 serves its UI from `native-resource://`, so the packaged extension cannot reach it at
 all. The one seam is the asar entry every shell loads; `tools/lark-payload.mjs` builds
-the payload that gets appended there, and `_local/bin/lark-ext-patch` (in the personal
-workspace, not this repo) owns the container: integrity recomputation, backup, atomic
+the payload that gets appended there, and `../bin/lark-ext-patch` (in the workspace
+root, not this repo) owns the container: integrity recomputation, backup, atomic
 install, verify, restore.
 
 ```bash
@@ -301,7 +301,7 @@ world does not provide:
 | **Beacon** | No devtools, no extension console. `report()` writes to Lark's own frontend log and to a local beacon server, and it **fetches the gate config from it at page load**, so retuning the selector needs no re-patch and no sudo |
 
 The gate config is the same file the previous Input Vim payload used
-(`_local/scratchpad/ext-injection/config/lark.json` → `http://127.0.0.1:8765/lark-config.json`):
+(`../config/lark.json` → `http://127.0.0.1:8765/lark-config.json`):
 
 ```json
 {"enabled": true, "gateSelector": "[class*=chat]", "logFocus": true}

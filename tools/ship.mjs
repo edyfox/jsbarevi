@@ -14,7 +14,7 @@
  *
  * `--patch` closes the other hand-off: the seam that loads these extensions lives in an
  * extracted app/ directory, which a fresh app.asar silently overshadows after an app
- * update. `_local/bin/opencode-ext-patch patch` now ships first and patches second, so
+ * update. `../bin/opencode-ext-patch patch` now ships first and patches second, so
  * this flag is the same two steps with the build already done (`--no-ship` on that side).
  * Either command brings OpenCode fully current.
  *
@@ -175,24 +175,24 @@ if (lark) {
 //    perfectly healthy and completely unused. `--no-ship` stops the patcher rebuilding
 //    what this run just built; it still patches and verifies.
 if (patch) {
-  const patcher = path.resolve(ROOT, "..", "..", "_local", "bin", "opencode-ext-patch");
+  const patcher = path.resolve(ROOT, "..", "bin", "opencode-ext-patch");
   if (!fs.existsSync(patcher)) {
     console.error(`  patch      MISSING: ${patcher}`);
     process.exit(1);
   }
   console.log(`  patch      ${patcher} patch --no-ship`);
-  run(patcher, ["patch", "--no-ship"], { cwd: path.resolve(ROOT, "..", "..") });
+  run(patcher, ["patch", "--no-ship"], { cwd: path.resolve(ROOT, "..") });
 }
 
 stamp("next");
 if (sync) console.log("  · restart the OpenCode desktop app (the extension loads at startup, into its persistent session)");
-console.log("  · webviews:  ../../_local/bin/chat-webview-ext-patch patch    (no sudo; then restart the editor)");
+console.log("  · webviews:  ../bin/chat-webview-ext-patch patch    (no sudo; then restart the editor)");
 if (lark) {
   // The env var is not optional: without it the installer assembles the LEGACY Input Vim
   // payload and quietly skips ours ("no Input Vim extension ... this path assembles the
   // legacy payload"), which reads as a successful no-op.
   console.log("  · close Lark, then:");
   console.log(`      LARK_PAYLOAD_FROM=${path.join(ROOT, "dist", "lark-payload.js")} \\`);
-  console.log("        ../../_local/bin/lark-ext-patch patch        (then reopen Lark)");
+  console.log("        ../bin/lark-ext-patch patch        (then reopen Lark)");
 }
 console.log("  · Chromebook / other Chrome: chrome://extensions → Developer mode → Load unpacked → dist/");

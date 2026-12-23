@@ -9,9 +9,9 @@ import os
 import re
 from pathlib import Path
 
-# Checkouts of the reference projects (nvi2, busybox). Not vendored here: point the
-# variable at wherever you cloned them.
-REPOS = Path(os.environ.get("JSBAREVI_REPOS", Path.home() / "src"))
+# Checkouts of the reference projects (nvi2, busybox, vim-input) are siblings at the
+# project root in this checkout. The variable still points elsewhere if cloned separately.
+REPOS = Path(os.environ.get("JSBAREVI_REPOS", Path(__file__).resolve().parents[2]))
 OUT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------- nvi

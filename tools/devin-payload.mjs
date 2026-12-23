@@ -4,7 +4,7 @@
 // These are VS Code extension webviews: a sandboxed document the extension renders
 // inside the editor, with its own CSP and its own bundle. There is no extension system to
 // hook and no HTML we may edit — the one supported seam is the loaded webview bundle,
-// which the sibling installer appends to (`_local/bin/chat-webview-ext-patch`).
+// which the sibling installer appends to (`../bin/devin-ext-patch`).
 //
 // So this payload is deliberately the same engine and the same shape as the other
 // page-world payloads (one packager, one adapter, one editing model), with three host
@@ -20,10 +20,10 @@
 //     lines to the webview devtools, and the localStorage breadcrumb is the disk-side
 //     proof that the payload ran at all.
 //
-//   node tools/webview-payload.mjs                  # build dist/webview-payload.js
-//   node tools/webview-payload.mjs --print-install
+//   node tools/devin-payload.mjs                     # build dist/devin-payload.js
+//   node tools/devin-payload.mjs --print-install
 //
-// Then:  _local/bin/devin-ext-patch patch   (sudo) and restart Devin Desktop.
+// Then:  ../bin/devin-ext-patch patch   (sudo) and restart Devin Desktop.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +34,7 @@ import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "devin-payload.js");
-const CONFIG = path.join(ROOT, "..", "..", "_local", "scratchpad", "ext-injection", "config", "devin.json");
+const CONFIG = path.resolve(ROOT, "..", "config", "devin.json");
 const BEACON = "http://127.0.0.1:8765";
 const GATE = '[data-slate-editor]';
 const DEFAULT_CONFIG = { enabled: true, gateSelector: GATE, logFocus: true, startMode: "insert" };
@@ -103,7 +103,7 @@ function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const stamp = `${harnessVersion(pkg, "extension")}+${build.stamp ?? build.build ?? "unknown"}`;
 
-  const payload = `/* ${BANNER} — engine jsbarevi ${stamp} · see _repos/jsbarevi/tools/devin-payload.mjs */
+  const payload = `/* ${BANNER} — engine jsbarevi ${stamp} · see jsbarevi/tools/devin-payload.mjs */
 ;(function () {
   if (globalThis.__devinVimInjected) return;
   globalThis.__devinVimInjected = true;
@@ -166,7 +166,7 @@ ${content}
   console.log(`  engine: jsbarevi ${stamp} · gate: ${cfg.gateSelector}`);
   console.log(`  config: ${fs.existsSync(CONFIG) ? CONFIG : "defaults (none on disk)"} · beacon: ${BEACON}`);
   if (printInstall) {
-    console.log("\n  _local/bin/devin-ext-patch patch   # then restart Devin Desktop");
+    console.log("\n  ../bin/devin-ext-patch patch   # then restart Devin Desktop");
   }
 }
 

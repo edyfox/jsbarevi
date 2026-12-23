@@ -8,7 +8,7 @@
 // what the driver seam (`docs/LAYERS.md` § 3, `docs/DECISIONS.md` 2026-12-11) is for.
 //
 // WHAT WAS MEASURED BEFORE WRITING THIS (2026-12-11, from the shipped containers, because
-// Lark has no DevTools and no CDP — see `_local/scratchpad/ext-injection/lark-harness-2026-12-11.md`):
+// Lark has no DevTools and no CDP — see `../docs/ext-injection/lark-harness-2026-12-11.md`):
 //
 //   * React 18 is the framework that renders the composer; its fiber key
 //     (`__reactFiber$<random>`) hangs off every DOM node, including `.innerdocbody`

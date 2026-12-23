@@ -5,8 +5,8 @@
 // `liblark.so`, and the UI is served from a custom scheme (`native-resource://`), so no
 // content-script match pattern can ever apply. The only seam is the asar entry every
 // shell loads — `resource.asar → js/after-js-load.js` — which
-// `_local/bin/lark-ext-patch` appends to and rebuilds with its asar integrity
-// recomputed. See `_local/scratchpad/ext-injection/lark.md`.
+// `../bin/lark-ext-patch` appends to and rebuilds with its asar integrity
+// recomputed. See `../docs/ext-injection/lark.md`.
 //
 // This tool produces THAT payload for jsbarevi: the packaged content script (bundled by
 // the same tool that packs the Chrome extension, so the two cannot drift) plus the three
@@ -42,7 +42,7 @@ import { violations, describe } from "./check-separation.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "lark-payload.js");
-const CONFIG = path.join(ROOT, "..", "..", "_local", "scratchpad", "ext-injection", "config", "lark.json");
+const CONFIG = path.resolve(ROOT, "..", "config", "lark.json");
 // Overridable so a TEST never inherits the developer machine's live beacon. That is not
 // hypothetical: flipping `driverEdits` in the running config turned a green payload test red,
 // because the live config overrode the one the test had baked in.
@@ -590,7 +590,7 @@ ${content}
   console.log(`lark payload: ${path.relative(ROOT, OUT)} (${(payload.length / 1024).toFixed(0)} KiB)`);
   console.log(`  gate: ${cfg.gateSelector} · beacon: ${BEACON} · config: ${fs.existsSync(CONFIG) ? CONFIG : "defaults"}`);
   if (printInstall) {
-    console.log(`\n  LARK_PAYLOAD_FROM=${OUT} ../../_local/bin/lark-ext-patch patch`);
+    console.log(`\n  LARK_PAYLOAD_FROM=${OUT} ../bin/lark-ext-patch patch`);
   }
 }
 

@@ -4,7 +4,7 @@
 // These are VS Code extension webviews: a sandboxed document the extension renders
 // inside the editor, with its own CSP and its own bundle. There is no extension system to
 // hook and no HTML we may edit — the one supported seam is the loaded webview bundle,
-// which the sibling installer appends to (`_local/bin/chat-webview-ext-patch`).
+// which the sibling installer appends to (`../bin/chat-webview-ext-patch`).
 //
 // So this payload is deliberately the same engine and the same shape as the other
 // page-world payloads (one packager, one adapter, one editing model), with three host
@@ -23,7 +23,7 @@
 //   node tools/webview-payload.mjs                  # build dist/webview-payload.js
 //   node tools/webview-payload.mjs --print-install
 //
-// Then:  _local/bin/chat-webview-ext-patch patch --extension claude   (no sudo; your home)
+// Then:  ../bin/chat-webview-ext-patch patch --extension claude   (no sudo; your home)
 //        restart the editor, open the Claude Code panel, `Esc i` in the message box.
 
 import fs from "node:fs";
@@ -35,7 +35,7 @@ import { harnessVersion } from "./harness-version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "dist", "webview-payload.js");
-const CONFIG = path.join(ROOT, "..", "..", "_local", "scratchpad", "ext-injection", "config", "webview.json");
+const CONFIG = path.resolve(ROOT, "..", "config", "webview.json");
 const BEACON = "http://127.0.0.1:8765";
 const GATE = '[aria-label="Message input"], .ProseMirror, [class*=composer], .agent-prompt-input-root';
 const DEFAULT_CONFIG = { enabled: true, gateSelector: GATE, logFocus: true, startMode: "insert" };
@@ -104,7 +104,7 @@ function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const stamp = `${harnessVersion(pkg, "extension")}+${build.stamp ?? build.build ?? "unknown"}`;
 
-  const payload = `/* ${BANNER} — engine jsbarevi ${stamp} · see _repos/jsbarevi/tools/webview-payload.mjs */
+  const payload = `/* ${BANNER} — engine jsbarevi ${stamp} · see jsbarevi/tools/webview-payload.mjs */
 ;(function () {
   if (globalThis.__chatWebviewVimInjected) return;
   globalThis.__chatWebviewVimInjected = true;
@@ -159,7 +159,7 @@ ${content}
   console.log(`  engine: jsbarevi ${stamp} · gate: ${cfg.gateSelector}`);
   console.log(`  config: ${fs.existsSync(CONFIG) ? CONFIG : "defaults (none on disk)"} · beacon: ${BEACON}`);
   if (printInstall) {
-    console.log("\n  _local/bin/chat-webview-ext-patch patch --extension claude    # then restart the editor");
+    console.log("\n  ../bin/chat-webview-ext-patch patch --extension claude    # then restart the editor");
   }
 }
 
