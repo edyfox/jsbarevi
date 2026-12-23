@@ -6,12 +6,13 @@
 // hook and no HTML we may edit — the one supported seam is the loaded webview bundle,
 // which the sibling installer appends to (`_local/bin/chat-webview-ext-patch`).
 //
-// So this payload is deliberately the same engine and the same shape as the Cursor one
-// (one packager, one adapter, one editing model), with three host facts changed:
+// So this payload is deliberately the same engine and the same shape as the other
+// page-world payloads (one packager, one adapter, one editing model), with three host
+// facts changed:
 //
 //   * the GATE — a chat webview is a document whose whole purpose is a composer, so the
-//     list is wider than Cursor's: Claude's `aria-label="Message input"`, Codex's
-//     ProseMirror root, and the prompt-input kit if a build reuses it;
+//     list is wider than the old workbench seam's: Claude's `aria-label="Message input"`,
+//     Codex's ProseMirror root, and the prompt-input kit if a build reuses it;
 //   * the MARKER is its own (`__chatWebviewVimInjected`), because these documents are
 //     separate from the workbench and must not stand each other down;
 //   * telemetry is best-effort: a webview's CSP usually leaves `connect-src` out, so the
@@ -62,7 +63,7 @@ function config() {
 /**
  * The activation gate for a plugin chat webview.
  *
- * Wider than Cursor's on purpose: the whole document is the assistant's conversation, so
+ * Wider than the old workbench seam's on purpose: the whole document is the assistant's conversation, so
  * anything that is a real composer in here is ours. Still refuses the two shapes that
  * must stay native everywhere: Monaco's hidden `.inputarea` (an editor surface) and our
  * own command line.

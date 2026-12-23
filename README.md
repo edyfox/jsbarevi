@@ -1,7 +1,7 @@
 # jsbarevi
 
 A deliberately barebones **vi for browser text fields**, written in JavaScript — textarea, `input`,
-contenteditable, and the rich composers inside VS Code, Cursor, Devin, Lark and
+contenteditable, and the rich composers inside VS Code, Devin, Lark and
 OpenCode. No plugin marketplace, no framework. One small engine, one adapter
 contract, and a real editor behind `:e` when the field is not enough.
 
@@ -66,24 +66,19 @@ publishing checklist — is in [`docs/EXTENSION.md`](docs/EXTENSION.md).
 
 ### Hosts with no extension system
 
-Two of the hosts in the list above cannot run a content script at all: **Lark** (the
-extension machinery is compiled out of `liblark.so`) and **Cursor** (an Electron
-workbench whose CSP allows a sibling `<script>` file but not a dynamic one). Both get
-the same engine as a *page-world payload* — one classic script, built by the same
-packager the extension ships through:
+One of the hosts in the list above cannot run a content script at all: **Lark** (the
+extension machinery is compiled out of `liblark.so`). It gets the same engine as a
+*page-world payload* — one classic script, built by the same packager the extension
+ships through:
 
 ```bash
 npm run lark:payload     # dist/lark-payload.js   → _local/bin/lark-ext-patch patch
-npm run cursor:payload   # dist/cursor-payload.js → _local/bin/cursor-ext-patch patch --no-agents
 ```
 
-Each payload carries a **gate**: Lark accepts only its chat composer (Docs/Bitable are
-contenteditable too), Cursor accepts its three chat surfaces — IDE chat box, Agent panel,
-detached Agent window — and refuses the code editor: its hidden `.inputarea` inside
-`.monaco-editor` is Monaco's, and Cursor ships its own vim mode for the editor anyway. Gate
-tuning is a config file plus a restart, never a re-patch.
+The payload carries a **gate**: Lark accepts only its chat composer (Docs/Bitable are
+contenteditable too). Gate tuning is a config file plus a restart, never a re-patch.
 
-The **Claude Code / Codex extension panels** are a third, different seam (VS Code
+The **Claude Code / Codex extension panels** are a different seam (VS Code
 webviews, `chat-webview-ext-patch`) and are not covered by this payload.
 
 ### Turning it off in one field: `:q`

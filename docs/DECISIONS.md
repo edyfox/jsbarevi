@@ -2640,7 +2640,6 @@ in `script-src`.
   the extension e2e suite (83 assertions) passes with the embedded wasm module.
 - OpenCode web: allowed (`packages/cli/src/services/web-ui.ts` CSP includes
   `'wasm-unsafe-eval'`); the PWA Playwright Vim suite passes.
-- Cursor workbench: allowed (`script-src 'self' 'unsafe-eval' blob:`).
 - Claude Code webview: **blocked** (`script-src 'nonce-{{NONCE}}'` has no wasm token).
 - Codex webview: **blocked** (`script-src <cspSource>` has no wasm token).
 - Lark: **allowed** (live probe 2026-12-21 on Lark 8.0.18 / Chrome 147: the
@@ -2655,9 +2654,9 @@ verified and restorable; it does not enable `eval`/`new Function`. Fixture probe
 the exact patched policies report `module: ok`, `instantiate: ok`; the unpatched
 policies report blocked. The old JS engine is not kept as a second implementation.
 
-Devin Desktop and Cursor use the same wasm engine through `tools/devin-payload.mjs` and
-`tools/cursor-payload.mjs`; the Devin payload's Slate gate is `[data-slate-editor]` with
-`.monaco-editor`/`.inputarea` refused (see `test/devin-payload.mjs`).
+Devin Desktop uses the same wasm engine through `tools/devin-payload.mjs`; the Devin
+payload's Slate gate is `[data-slate-editor]` with `.monaco-editor`/`.inputarea` refused
+(see `test/devin-payload.mjs`).
 
 
 ## Replace mode decisions (2026-12-21)
@@ -2799,3 +2798,16 @@ the conformance harness.
 
 Test count: see the suite output at the end of the change (oracle differential 535 match,
 0 differ; conformance fixtures 39 cases; unit 346 passed).
+
+## Cursor host retired (2026-12-23)
+
+**Decision.** Remove Cursor as a patched host from jsbarevi: delete `tools/cursor-payload.mjs` and
+`test/cursor-host-payload.mjs`, drop the `cursor:payload` and `test:cursor` scripts and the Cursor
+payload from `ship.mjs`, and stop building or listing it. The root repo deletes `bin/cursor-ext-patch`,
+`config/cursor.json`, `docs/ext-injection/cursor.md` and its tests, and drops Cursor from the sweep
+and from the chat-webview host selector.
+
+**Why.** The company ended the Cursor subscription, so no active user can use the host. Its old
+`Cursor — IDE + Agent` entry stayed in `ext-patch-sweep` as `NEEDS PATCH` and its payload/test/patch
+chain was maintenance surface for an app nobody runs. History entries above that mention Cursor
+are left as dated records; current tooling, config, tests and active docs no longer reference it.

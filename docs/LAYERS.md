@@ -71,7 +71,7 @@ dumping ground and the seam is being bypassed.
 | Engine | `test/unit.mjs`, `test/run-engine-tests.mjs` (395 cases), `test/differential.mjs` (508 against real vim/nvi/busybox), `test/registers-matrix.mjs`, `oracle/` |
 | Host bridge | `test/contenteditable-e2e.mjs` (110, real Chrome, incl. two driver cases), `test/e2e-cdp.mjs` |
 | Attach + UI | `test/extension-e2e.mjs` (74, the PACKAGED artifact) |
-| Delivery | `test/extension-e2e.mjs`, `test/duplicate-injection.mjs`, `test/lark-payload.mjs`, `test/cursor-host-payload.mjs`, `test/webview-payload.mjs`, `test/sites.mjs` |
+| Delivery | `test/extension-e2e.mjs`, `test/duplicate-injection.mjs`, `test/lark-payload.mjs`, `test/webview-payload.mjs`, `test/sites.mjs` |
 
 ## Layer 4, after the split: one entry point per harness (2026-12-12)
 

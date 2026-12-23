@@ -129,4 +129,4 @@ console.log(`  size   ${size} B`);
 console.log(`  sha256 ${sha}`);
 console.log(`\n  then:  git tag -a v${harnessVersion(pkg, "extension")} <commit> -m "jsbarevi <version>+<commit> — published <date> ..."`);
 console.log(`  and run the MANUAL smoke list in docs/EXTENSION.md § "Before you upload" —`);
-console.log(`  a machine cannot log into Gmail, Keep, Cursor or Lark.\n`);
+console.log(`  a machine cannot log into Gmail, Keep or Lark.\n`);

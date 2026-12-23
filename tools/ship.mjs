@@ -50,7 +50,7 @@ const DESKTOP_EXT = path.join(DESKTOP_ROOT, "jbarevi");
 const RETIRED = path.join(os.homedir(), ".local", "state", "jsbarevi", "ships");
 // Built for host page worlds, not part of a browser extension: each one is a payload its
 // own installer injects. Never copy them into the desktop extension directory.
-const NOT_AN_EXTENSION_FILE = new Set(["lark-payload.js", "cursor-payload.js", "webview-payload.js"]);
+const NOT_AN_EXTENSION_FILE = new Set(["lark-payload.js", "webview-payload.js"]);
 
 const args = process.argv.slice(2);
 const sync = !args.includes("--no-sync");
@@ -147,13 +147,12 @@ if (sync) {
 }
 
 // 4. The page-world payloads. `build-extension.mjs` clears dist/ because it knows only
-//    about the extension itself, and each Cursor / chat-webview installer installs exactly
-//    one of these artifacts. A ship that skips them leaves those installers with nothing:
-//    they fall back to the retired Input Vim builder and FAIL on a manifest that no longer
-//    exists (`opencode-desktop-extensions/input-vim`) — an error that names the wrong
-//    problem. Build them here, so the build and the seam stay one operation.
+//    about the extension itself, and each chat-webview installer installs exactly one of
+//    these artifacts. A ship that skips them leaves the installer with nothing: it falls
+//    back to the retired Input Vim builder and FAILS on a manifest that no longer exists
+//    (`opencode-desktop-extensions/input-vim`) — an error that names the wrong problem.
+//    Build it here, so the build and the seam stay one operation.
 for (const [tool, artifact] of [
-  ["cursor-payload.mjs", "cursor-payload.js"],
   ["webview-payload.mjs", "webview-payload.js"],
 ]) {
   run(process.execPath, [path.join(ROOT, "tools", tool)]);
@@ -187,7 +186,6 @@ if (patch) {
 
 stamp("next");
 if (sync) console.log("  · restart the OpenCode desktop app (the extension loads at startup, into its persistent session)");
-console.log("  · Cursor:    ../../_local/bin/cursor-ext-patch patch          (needs sudo; then restart Cursor)");
 console.log("  · webviews:  ../../_local/bin/chat-webview-ext-patch patch    (no sudo; then restart the editor)");
 if (lark) {
   // The env var is not optional: without it the installer assembles the LEGACY Input Vim

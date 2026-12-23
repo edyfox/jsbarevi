@@ -11,7 +11,7 @@
 //   harnesses.lark                    the invasive Lark harness (driver + payload). Bumps for Lark
 //                                     work only, and never moves the extension's number.
 //
-// A surface that packages the extension harness (the Cursor and webview payloads) uses the
+// A surface that packages the extension harness (the webview payload) uses the
 // extension number, because that is what it contains. It declares its own NAME, not a version.
 //
 // Never hard-code a version in a source file: every one of these comes from package.json.

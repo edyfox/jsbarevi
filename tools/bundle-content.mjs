@@ -1,6 +1,6 @@
 // Bundle a HARNESS ENTRY for a page-world payload.
 //
-// A page-world host (Lark) and an Electron workbench (Cursor) cannot use a content script, so they
+// A page-world host (Lark) cannot use a content script, so it
 // get one classic script containing the harness they need. What they must NOT get is the extension
 // bundle: the Lark payload used to be built by calling build-extension.mjs and inlining its
 // content.js, which dragged the site deny list, `chrome.*` wiring and the popup protocol into a
@@ -64,7 +64,7 @@ export function blurGuardSource() {
 }
 
 /** `{ content, blocker }` — the EXTENSION's two classic scripts, freshly built. Keep for the
- *  payloads that genuinely package the extension harness (the Cursor / webview seams). */
+ *  payloads that genuinely package the extension harness (the webview seams). */
 export function bundleContentScripts() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jsbarevi-payload-"));
   try {

@@ -337,7 +337,7 @@ async function main() {
     check("password field never attaches", await evaluate(page, "document.getElementById('secret').hasAttribute('data-jsbarevi-active')"), false);
     check("number field never attaches", await evaluate(page, "document.getElementById('plain').hasAttribute('data-jsbarevi-active')"), false);
     // `email` has no selection API: attaching threw `InvalidStateError` on every caret write
-    // (Chrome's error log for this extension, 2026-11-30, Cursor's sign-in page). A `url`
+    // (Chrome's error log for this extension, 2026-11-30). A `url`
     // field DOES support it, so the rule is the selection API, not "looks like a text box".
     await evaluate(page, "document.getElementById('mail').focus()");
     await sleep(200);

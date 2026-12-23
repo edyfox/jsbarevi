@@ -1,12 +1,11 @@
 // Regression test: an extension rebuild must not delete the other tools' payloads.
 //
 // `build-extension.mjs` clears its output directory because the extension package must
-// not contain stale files — but dist/ also holds the page-world payloads the Cursor /
-// Lark / chat-webview installers read and the Web Store zips. On 2026-12-16 a release
-// check (which calls `npm run build:ext`) wiped dist/cursor-payload.js and the Cursor
-// patcher refused to run until it was rebuilt by hand. Every `*-payload.js` and `.zip`
-// must survive a rebuild byte-for-byte; only files owned by the extension build are
-// replaced.
+// not contain stale files — but dist/ also holds the page-world payloads the Lark /
+// chat-webview installers read and the Web Store zips. On 2026-12-16 a release check
+// (which calls `npm run build:ext`) wiped a sibling payload and its patcher refused to
+// run until it was rebuilt by hand. Every `*-payload.js` and `.zip` must survive a
+// rebuild byte-for-byte; only files owned by the extension build are replaced.
 //
 //   node test/build-carry.mjs
 
@@ -21,7 +20,6 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), "jsbarevi-build-carry-"));
 
 const carried = {
   "lark-payload.js": "/* lark-payload sentinel */\n",
-  "cursor-payload.js": "/* cursor-ext-patch — injected sentinel */\n",
   "webview-payload.js": "/* webview-payload sentinel */\n",
   "jsbarevi-0.0.1.zip": "PK old store zip sentinel\n",
 };

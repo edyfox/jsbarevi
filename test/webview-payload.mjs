@@ -2,8 +2,8 @@
 //
 // Claude Code and Codex render their chat as a VS Code extension webview: a separate
 // sandboxed document with its own bundle. The installer appends this payload to that
-// bundle, so what has to be true is narrower than for Cursor (there is no editor surface
-// in these documents) and different in one important way:
+// bundle, so what has to be true is narrower than for the old workbench seam (there is
+// no editor surface in these documents) and different in one important way:
 //
 //   * the composer is `contenteditable="plaintext-only"` (Claude) or a ProseMirror root
 //     (Codex) — both must be claimed by the gate, and plaintext-only is a shape no other
